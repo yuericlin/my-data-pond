@@ -5,7 +5,7 @@ final class ManagedIndexTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
     private func location(
-        _ kind: PondManagedLocation.Kind = .managedFolder,
+        kind: PondManagedLocation.Kind = .managedFolder,
         sourceID: String? = nil,
         root: String = "MyDataPond",
         path: String,

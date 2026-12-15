@@ -461,8 +461,6 @@ public enum PondManagedIndex {
         case (let x?, let y?):
             if x.present != y.present { return x.present ? x : y }
             return x
-        case (nil, nil):
-            return nil
         }
     }
 
