@@ -93,9 +93,6 @@ struct ManagedFilesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                driveMenu
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink {
                     ManagedSettingsView()
                 } label: {
@@ -379,109 +376,11 @@ struct ManagedFilesView: View {
         .listStyle(.plain)
     }
 
-    // MARK: - Drive menu and banners (REQ-UI-1)
-
-    /// Everything the old Home view held, in one toolbar menu:
-    /// drive status/capacity, connect/browse/manage/forget, and
-    /// the Photos and MyDataPond folder browsers.
-    private var driveMenu: some View {
-        Menu {
-            Section("USB Drive") {
-                driveStatusLine
-                switch driveStore.state {
-                case .noDrive:
-                    Button {
-                        activeSheet = .folderPicker
-                    } label: {
-                        Label("Connect Drive",
-                              systemImage: "externaldrive.badge.plus")
-                    }
-                case .unavailable:
-                    Button {
-                        activeSheet = .folderPicker
-                    } label: {
-                        Label("Select Drive Again",
-                              systemImage: "externaldrive.badge.plus")
-                    }
-                    Button(role: .destructive) {
-                        driveStore.forgetDrive()
-                        Task { await store.refresh() }
-                    } label: {
-                        Label("Forget This Drive",
-                              systemImage: "externaldrive.badge.minus")
-                    }
-                case .connected(let info):
-                    NavigationLink {
-                        FolderBrowserView(
-                            folder: info.root,
-                            root: info.root,
-                            rootTitle: info.name,
-                            title: info.name,
-                            kind: .drive)
-                    } label: {
-                        Label("Browse Drive", systemImage: "externaldrive")
-                    }
-                    if !info.isManaged {
-                        Button {
-                            manageDrive()
-                        } label: {
-                            Label("Manage Drive",
-                                  systemImage: "checkmark.seal")
-                        }
-                    }
-                    Button(role: .destructive) {
-                        driveStore.forgetDrive()
-                        Task { await store.refresh() }
-                    } label: {
-                        Label("Forget This Drive",
-                              systemImage: "externaldrive.badge.minus")
-                    }
-                }
-            }
-            Section("iPhone") {
-                NavigationLink {
-                    PhotosView()
-                } label: {
-                    Label("Photos", systemImage: "photo.on.rectangle")
-                }
-                NavigationLink {
-                    FolderBrowserView(
-                        folder: driveStore.localRoot,
-                        root: driveStore.localRoot,
-                        rootTitle: "MyDataPond",
-                        title: "MyDataPond",
-                        kind: .local)
-                } label: {
-                    Label("MyDataPond Folder", systemImage: "iphone")
-                }
-            }
-        } label: {
-            Image(systemName: "externaldrive")
-        }
-        .accessibilityLabel("Drive and locations menu")
-    }
-
-    @ViewBuilder
-    private var driveStatusLine: some View {
-        switch driveStore.state {
-        case .noDrive:
-            Text("No drive connected")
-        case .unavailable(let name):
-            Text("\(name) is not connected")
-        case .connected(let info):
-            if info.totalCapacity > 0 {
-                Text("\(info.name) — \(PondFormat.byteSize(info.freeCapacity)) free of \(PondFormat.byteSize(info.totalCapacity))")
-            } else {
-                Text(info.name)
-            }
-            Text(info.isManaged
-                ? "Managed by My Data Pond" : "Not managed")
-        }
-    }
+    // MARK: - Drive banners (REQ-UI-1)
 
     /// No drive: banner with the connect action (REQ-DR-1/4).
     /// Connected but unmanaged: a small note only — after the
-    /// ask-once prompt is declined, Manage lives in the menu so
+    /// ask-once prompt is declined, Manage lives in Settings (gear) so
     /// the list does not nag (REQ-DR-6).
     @ViewBuilder
     private var driveBanner: some View {
@@ -505,7 +404,7 @@ struct ManagedFilesView: View {
                     .buttonStyle(.borderedProminent)
             }
         case .connected(let info) where !info.isManaged:
-            Label("This drive is not managed yet. Use Manage Drive in the drive menu (top left) to copy or move files to it and keep its index.",
+            Label("This drive is not managed yet. Use Manage Drive in settings (gear, top left) to copy or move files to it and keep its index.",
                   systemImage: "externaldrive")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -520,7 +419,7 @@ struct ManagedFilesView: View {
             Task { await store.refresh() }
         } catch {
             // Do not loop the ask-once prompt on failure; Manage
-            // Drive in the menu remains for retrying.
+            // Drive in settings remains for retrying.
             driveStore.declineManage()
             connectErrorMessage = error.localizedDescription
         }

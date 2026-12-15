@@ -41,7 +41,6 @@ sources = [
     "MyDataPond/Views/ManagedSettingsView.swift",
     "MyDataPond/Views/FolderBrowserView.swift",
     "MyDataPond/Views/MovePickerView.swift",
-    "MyDataPond/Views/PhotosView.swift",
     "MyDataPond/Views/Pickers.swift",
 ]
 resources = [

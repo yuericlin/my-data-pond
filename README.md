@@ -12,8 +12,8 @@ MyDataPond works like this:
 
 1. Plug a USB-C thumb drive into your iPhone (iPhone 15 or later; older
    models need Apple's Lightning-to-USB adapter).
-2. Open MyDataPond and tap **Connect Drive** in the banner (or the
-   drive menu, top left).
+2. Open MyDataPond and tap **Connect Drive** in the banner (or in
+   Settings, gear top left).
 3. In the system picker, select **the drive itself** (its root folder).
    That one grant gives MyDataPond access to the whole drive.
 4. MyDataPond remembers the drive, so next time you plug it in, it
@@ -32,14 +32,16 @@ NTFS drives do not mount on iPhone.
 - Copy files between the drive and the app's MyDataPond folder, which
   also appears in the Files app; copies never overwrite — a colliding
   name becomes "name 2.ext"
-- Browse Photos (Recents and albums), copy original photos/videos to
-  the drive, and save image/video files from the drive back to Photos
+- Photos is a managed source (below): copy/move original
+  photos/videos to the drive from Managed Files, and save
+  image/video files from the drive back to Photos
 - Import files/folders from the iPhone into the current drive folder
 - Share files through the system share sheet
 - Managed drives: a hidden `.my-data-pond` folder marks a drive as
   managed by My Data Pond (asked once per drive, never re-asked)
-- Managed Files is the root view (drive connection, Photos, and
-  the MyDataPond folder live in its toolbar menu and banners):
+- Managed Files is the root view (Connect Drive is in its banner;
+  drive status, Browse/Manage/Forget Drive are in Settings, gear
+  top left):
   a versioned index (on the iPhone and in the drive's
   `.my-data-pond/index.json`) of Photos (built-in source, can be
   turned off in settings), the MyDataPond folders, plus folders

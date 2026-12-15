@@ -3,18 +3,6 @@ import Photos
 import PondCore
 import UniformTypeIdentifiers
 
-/// One browsable Photos collection: Recents, or a user album (REQ-PH-2).
-struct PhotoAlbumInfo: Identifiable, Equatable {
-    /// "recents" for the whole library, otherwise the collection's
-    /// local identifier.
-    var id: String
-    var title: String
-    var count: Int
-    var isRecents: Bool { id == PhotoAlbumInfo.recentsID }
-
-    static let recentsID = "recents"
-}
-
 /// Metadata for one Photos asset in the managed index (REQ-MI-10).
 /// Plain Sendable values extracted from PHAsset/PHAssetResource, so
 /// scanning never carries PhotoKit objects across tasks.
@@ -30,7 +18,7 @@ struct ManagedPhotoMetadata: Sendable {
     var type: String
 }
 
-/// PhotoKit access (REQ-PH-1...REQ-PH-5). Photos is not a folder, so
+/// PhotoKit access (REQ-PH-1, REQ-PH-4, REQ-PH-5, REQ-MI-10). Photos is not a folder, so
 /// there is no bookmark to save: iOS remembers the user's authorization
 /// answer, and the library is read through PhotoKit each time.
 enum PhotosService {
@@ -45,7 +33,7 @@ enum PhotosService {
         await PHPhotoLibrary.requestAuthorization(for: .readWrite)
     }
 
-    // MARK: - Browsing
+    // MARK: - Fetch options
 
     private static func mediaOptions() -> PHFetchOptions {
         let options = PHFetchOptions()
@@ -56,97 +44,6 @@ enum PhotosService {
             PHAssetMediaType.video.rawValue
         )
         return options
-    }
-
-    /// Recents first, then user albums by title.
-    static func albums() -> [PhotoAlbumInfo] {
-        var result = [
-            PhotoAlbumInfo(
-                id: PhotoAlbumInfo.recentsID,
-                title: "Recents",
-                count: PHAsset.fetchAssets(with: mediaOptions()).count
-            )
-        ]
-        let collections = PHAssetCollection.fetchAssetCollections(
-            with: .album,
-            subtype: .albumRegular,
-            options: nil
-        )
-        var userAlbums: [PhotoAlbumInfo] = []
-        collections.enumerateObjects { collection, _, _ in
-            userAlbums.append(
-                PhotoAlbumInfo(
-                    id: collection.localIdentifier,
-                    title: collection.localizedTitle ?? "Album",
-                    count: PHAsset.fetchAssets(in: collection, options: mediaOptions()).count
-                )
-            )
-        }
-        userAlbums.sort {
-            $0.title.localizedStandardCompare($1.title) == .orderedAscending
-        }
-        result.append(contentsOf: userAlbums)
-        return result
-    }
-
-    /// Assets in an album, newest first. The fetch result stays lazy, so
-    /// a large library does not materialize every asset up front.
-    static func assets(in album: PhotoAlbumInfo) -> PHFetchResult<PHAsset> {
-        if album.isRecents {
-            return PHAsset.fetchAssets(with: mediaOptions())
-        }
-        let collections = PHAssetCollection.fetchAssetCollections(
-            withLocalIdentifiers: [album.id],
-            options: nil
-        )
-        guard let collection = collections.firstObject else {
-            return PHAsset.fetchAssets(withLocalIdentifiers: [], options: nil)
-        }
-        return PHAsset.fetchAssets(in: collection, options: mediaOptions())
-    }
-
-    // MARK: - Copy out of Photos
-
-    /// REQ-PH-3: copy the original file of each selected photo/video
-    /// into `folder`, unique-naming on collision (REQ-CP-2). Live Photos
-    /// also copy their paired video. Returns how many assets were copied;
-    /// throws a summary if any failed (the rest still copy).
-    static func copyAssets(withIDs ids: [String], toFolder folder: URL) async throws -> Int {
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
-        var byID: [String: PHAsset] = [:]
-        fetched.enumerateObjects { asset, _, _ in
-            byID[asset.localIdentifier] = asset
-        }
-        var existing = Set(((try? FileOperations.list(folder: folder)) ?? []).map(\.name))
-        var copied = 0
-        var failures: [String] = []
-        for id in ids {
-            guard let asset = byID[id] else {
-                failures.append("One selected item is no longer in Photos.")
-                continue
-            }
-            do {
-                for resource in primaryResources(of: asset) {
-                    let name = PondNaming.uniqueName(
-                        for: fileName(for: resource, asset: asset),
-                        isDirectory: false,
-                        existing: existing
-                    )
-                    let destination = folder.appendingPathComponent(name)
-                    try await write(resource: resource, to: destination)
-                    existing.insert(name)
-                }
-                copied += 1
-            } catch {
-                failures.append(error.localizedDescription)
-            }
-        }
-        if !failures.isEmpty {
-            throw PondError.message(
-                "Copied \(copied) of \(ids.count). \(failures.first ?? "Some items could not be copied.")"
-            )
-        }
-        return copied
     }
 
     /// The original photo/video resource (not an edited rendering), plus

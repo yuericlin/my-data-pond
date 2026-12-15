@@ -18,14 +18,12 @@
 		BC452DCB56E8599FA4D77D10 /* MyDataPondApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF2B5D0029A65AF58409D31A /* MyDataPondApp.swift */; };
 		C0A35645E74456AEA7F02C63 /* Pickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75DEC160FAE564C8795FA17 /* Pickers.swift */; };
 		C8E43B9F2E0153CF83D18D6A /* ManagedSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */; };
-		DC6E428E352A57F8B97CC940 /* PhotosView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2384AB2DA7AD5599B98BD687 /* PhotosView.swift */; };
 		E281C6D76CEC573A847BA643 /* FolderBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedSettingsView.swift; sourceTree = "<group>"; };
 		22A15F271733598283679F77 /* FileOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileOperations.swift; sourceTree = "<group>"; };
-		2384AB2DA7AD5599B98BD687 /* PhotosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosView.swift; sourceTree = "<group>"; };
 		28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderBrowserView.swift; sourceTree = "<group>"; };
 		3AB69507DD8E55D19FCFC96C /* MyDataPond.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyDataPond.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		404B4C54E8D858EAAF02626B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -58,7 +56,6 @@
 				BD188323291F550398BC4673 /* ManagedFilesView.swift */,
 				28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */,
 				F7FDCB0C58AF53589DE6C956 /* MovePickerView.swift */,
-				2384AB2DA7AD5599B98BD687 /* PhotosView.swift */,
 				E75DEC160FAE564C8795FA17 /* Pickers.swift */,
 			);
 			path = Views;
@@ -180,7 +177,6 @@
 				26219D513B7C57B9AB97003C /* PhotosService.swift in Sources */,
 				E281C6D76CEC573A847BA643 /* FolderBrowserView.swift in Sources */,
 				B8F04C5B0A235623BB585563 /* MovePickerView.swift in Sources */,
-				DC6E428E352A57F8B97CC940 /* PhotosView.swift in Sources */,
 				C0A35645E74456AEA7F02C63 /* Pickers.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

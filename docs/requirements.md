@@ -26,7 +26,8 @@ iPhone and iPad (iOS 17+).
   (plus the drive name) in UserDefaults and reconnects on later launches
   and when the app becomes active, without asking again. A stale bookmark
   is refreshed when possible.
-- **REQ-DR-3** Capacity: the drive menu shows the drive name and
+- **REQ-DR-3** Capacity: Settings' USB Drive section shows the
+  drive name and
   free-of-total space from `volumeTotalCapacityKey` and the first
   positive of `volumeAvailableCapacityKey`, important/opportunistic-usage
   readings, and filesystem free size (important-usage reads 0 on external
@@ -40,11 +41,11 @@ iPhone and iPad (iOS 17+).
   root marks the drive as managed by My Data Pond. It holds
   `drive.json` (drive ID, display name, managed date); a folder
   without `drive.json` is still managed and the file is filled in
-  best-effort. The drive menu shows "Managed by My Data Pond".
+  best-effort. Settings shows "Managed by My Data Pond".
 - **REQ-DR-6** Ask once: connecting an unmanaged drive asks once
   ("Manage this drive with My Data Pond?"); the answer is remembered
   per drive (volume UUID, else name + capacity). Declining shows
-  "Not managed"; Manage Drive in the drive menu opts in later
+  "Not managed"; Manage Drive in Settings opts in later
   (a small banner notes it, without nagging); it never re-asks
   for that drive.
 - **REQ-DR-7** The `.my-data-pond` folder never appears in listings,
@@ -97,21 +98,20 @@ iPhone and iPad (iOS 17+).
 Photos is not a folder, so there is no bookmark: iOS remembers the
 authorization answer and the library is read through PhotoKit.
 
-- **REQ-PH-1** Remembered access: first opening Photos requests
-  read/write authorization once. Full and limited access browse
-  normally (limited shows a banner explaining only selected photos are
-  visible, with Settings guidance); denied/restricted shows a plain
-  explanation and an Open Settings button. Returning from Settings
-  re-checks the status.
-- **REQ-PH-2** Browse: Recents plus user albums (title and count),
-  newest first, thumbnail grid with selection checkmarks and video
-  durations; multi-select with a selected count and Clear.
-- **REQ-PH-3** Copy out: selected photos/videos copy as their original
-  files (HEIC/MOV etc., Live Photos include the paired video; iCloud
-  originals may download) to a folder picked on the connected drive
-  (disabled with an explanation when no drive is connected) or to the
-  MyDataPond folder. Original filenames, unique-named on collision
-  (REQ-CP-2); partial failures report how many copied.
+- **REQ-PH-1** Remembered access: Photos is a managed source
+  (REQ-MI-10), not a separate browser. When its toggle is on and
+  access is undecided, Managed Files shows a banner offering the
+  one-time read/write request instead of prompting silently;
+  limited access indexes only selected items (banner notes it);
+  denied/restricted shows a banner with Open Settings guidance.
+  Returning from Settings re-checks the status.
+- **REQ-PH-2** (Removed: the Photos album browser. Photos items
+  appear in Managed Files with thumbnails, REQ-MI-12.)
+- **REQ-PH-3** Copy out: Copy/Move to Drive export a Photos
+  item's original file (HEIC/MOV etc., Live Photos include the
+  paired video; iCloud originals may download) into the drive's
+  `MyDataPond/` folder under its original filename, unique-named
+  on collision (REQ-CP-2, REQ-MI-4/REQ-MI-10).
 - **REQ-PH-4** Save to Photos: image/video files in the drive or
   MyDataPond folder offer Save to Photos in the context menu, adding
   the file to the Photos library (add-only authorization requested if
@@ -123,11 +123,14 @@ authorization answer and the library is read through PhotoKit.
 ## REQ-UI — Interface
 
 - **REQ-UI-1** Root view: the app launches into Managed Files
-  (there is no Home page). Its toolbar drive menu holds drive
-  status/capacity, Connect/Select Again, Browse Drive, Manage
-  Drive, Forget This Drive, and the Photos and MyDataPond folder
-  browsers; banners carry the connect action when no drive is
-  connected and the ask-once manage prompt (REQ-DR-6).
+  (there is no Home page and no drive menu). Gear (top left)
+  opens Settings, refresh is top right. Banners carry the
+  connect action when no drive is connected and the ask-once
+  manage prompt (REQ-DR-6); drive status/capacity, Connect/
+  Select Again, Browse Drive, Manage Drive, and Forget This
+  Drive live in Settings' USB Drive section. There are no
+  separate Photos or MyDataPond folder browsers — those files
+  are in Managed Files.
 - **REQ-UI-2** No hard-coded font sizes: semantic text styles /
   `@ScaledMetric` only, so Dynamic Type works.
 - **REQ-UI-3** Universal app: iPhone portrait, iPad all orientations.
