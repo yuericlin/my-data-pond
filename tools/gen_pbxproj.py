@@ -264,7 +264,7 @@ common_target = {
     "INFOPLIST_FILE": "MyDataPond/Info.plist",
     "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
     "MARKETING_VERSION": MARKETING_VERSION,
-    "PRODUCT_BUNDLE_IDENTIFIER": "com.yuericlin.mydatapond",
+    "PRODUCT_BUNDLE_IDENTIFIER": "com.lys.mydatapond",
     "PRODUCT_NAME": '"$(TARGET_NAME)"',
     "SWIFT_EMIT_LOC_STRINGS": "YES",
     "SWIFT_VERSION": "6.0",

@@ -11,19 +11,20 @@
 		26219D513B7C57B9AB97003C /* PhotosService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEEFED6ABBCC5DC5A8175715 /* PhotosService.swift */; };
 		39A77593665254FBA5DB3379 /* PondCore in Frameworks */ = {isa = PBXBuildFile; productRef = 36B3CB5540715BB69C360381 /* PondCore */; };
 		5B589F2C13425F99B1516A20 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A603E137B845BC5A920462D /* HomeView.swift */; };
+		61F25B5363085779A90C42CC /* ManagedIndexStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 958E25F32A5B5184A8B74E1F /* ManagedIndexStore.swift */; };
 		766C1EBC18C1582E93A77EE9 /* DriveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE81E6D16D0351C0B0ED86AB /* DriveStore.swift */; };
 		7EDFF6E6366155CEB12D5380 /* FileOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A15F271733598283679F77 /* FileOperations.swift */; };
+		8075DA5C29D75C5C8D4ACD91 /* ManagedFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD188323291F550398BC4673 /* ManagedFilesView.swift */; };
 		B8F04C5B0A235623BB585563 /* MovePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7FDCB0C58AF53589DE6C956 /* MovePickerView.swift */; };
 		BC452DCB56E8599FA4D77D10 /* MyDataPondApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF2B5D0029A65AF58409D31A /* MyDataPondApp.swift */; };
 		C0A35645E74456AEA7F02C63 /* Pickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75DEC160FAE564C8795FA17 /* Pickers.swift */; };
+		C8E43B9F2E0153CF83D18D6A /* ManagedSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */; };
 		DC6E428E352A57F8B97CC940 /* PhotosView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2384AB2DA7AD5599B98BD687 /* PhotosView.swift */; };
 		E281C6D76CEC573A847BA643 /* FolderBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */; };
-		61F25B5363085779A90C42CC /* ManagedIndexStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 958E25F32A5B5184A8B74E1F /* ManagedIndexStore.swift */; };
-		8075DA5C29D75C5C8D4ACD91 /* ManagedFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD188323291F550398BC4673 /* ManagedFilesView.swift */; };
-		C8E43B9F2E0153CF83D18D6A /* ManagedSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedSettingsView.swift; sourceTree = "<group>"; };
 		0A603E137B845BC5A920462D /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		22A15F271733598283679F77 /* FileOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileOperations.swift; sourceTree = "<group>"; };
 		2384AB2DA7AD5599B98BD687 /* PhotosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosView.swift; sourceTree = "<group>"; };
@@ -31,14 +32,13 @@
 		3AB69507DD8E55D19FCFC96C /* MyDataPond.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyDataPond.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		404B4C54E8D858EAAF02626B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		94B26E4F72B25956A4AF0698 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		958E25F32A5B5184A8B74E1F /* ManagedIndexStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedIndexStore.swift; sourceTree = "<group>"; };
 		AEEFED6ABBCC5DC5A8175715 /* PhotosService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosService.swift; sourceTree = "<group>"; };
+		BD188323291F550398BC4673 /* ManagedFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedFilesView.swift; sourceTree = "<group>"; };
 		CE81E6D16D0351C0B0ED86AB /* DriveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveStore.swift; sourceTree = "<group>"; };
 		E75DEC160FAE564C8795FA17 /* Pickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pickers.swift; sourceTree = "<group>"; };
 		F7FDCB0C58AF53589DE6C956 /* MovePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovePickerView.swift; sourceTree = "<group>"; };
 		FF2B5D0029A65AF58409D31A /* MyDataPondApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyDataPondApp.swift; sourceTree = "<group>"; };
-		958E25F32A5B5184A8B74E1F /* ManagedIndexStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedIndexStore.swift; sourceTree = "<group>"; };
-		BD188323291F550398BC4673 /* ManagedFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedFilesView.swift; sourceTree = "<group>"; };
-		05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedSettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -199,12 +199,12 @@
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 3SQVL8QL77;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MyDataPond/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.yuericlin.mydatapond;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lys.mydatapond;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
@@ -305,12 +305,12 @@
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 3SQVL8QL77;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MyDataPond/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.yuericlin.mydatapond;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lys.mydatapond;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
