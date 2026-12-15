@@ -1,0 +1,282 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		BC452DCB56E8599FA4D77D10 /* MyDataPondApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF2B5D0029A65AF58409D31A /* MyDataPondApp.swift */; };
+		766C1EBC18C1582E93A77EE9 /* DriveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE81E6D16D0351C0B0ED86AB /* DriveStore.swift */; };
+		7EDFF6E6366155CEB12D5380 /* FileOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A15F271733598283679F77 /* FileOperations.swift */; };
+		5B589F2C13425F99B1516A20 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A603E137B845BC5A920462D /* HomeView.swift */; };
+		E281C6D76CEC573A847BA643 /* FolderBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */; };
+		B8F04C5B0A235623BB585563 /* MovePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7FDCB0C58AF53589DE6C956 /* MovePickerView.swift */; };
+		C0A35645E74456AEA7F02C63 /* Pickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75DEC160FAE564C8795FA17 /* Pickers.swift */; };
+		1D2923970CD85A1EAF31C7F2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 404B4C54E8D858EAAF02626B /* Assets.xcassets */; };
+		39A77593665254FBA5DB3379 /* PondCore in Frameworks */ = {isa = PBXBuildFile; productRef = 36B3CB5540715BB69C360381 /* PondCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		FF2B5D0029A65AF58409D31A /* MyDataPondApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MyDataPondApp.swift"; sourceTree = "<group>"; };
+		CE81E6D16D0351C0B0ED86AB /* DriveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DriveStore.swift"; sourceTree = "<group>"; };
+		22A15F271733598283679F77 /* FileOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FileOperations.swift"; sourceTree = "<group>"; };
+		0A603E137B845BC5A920462D /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeView.swift"; sourceTree = "<group>"; };
+		28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FolderBrowserView.swift"; sourceTree = "<group>"; };
+		F7FDCB0C58AF53589DE6C956 /* MovePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MovePickerView.swift"; sourceTree = "<group>"; };
+		E75DEC160FAE564C8795FA17 /* Pickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Pickers.swift"; sourceTree = "<group>"; };
+		404B4C54E8D858EAAF02626B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+		94B26E4F72B25956A4AF0698 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+		3AB69507DD8E55D19FCFC96C /* MyDataPond.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "MyDataPond.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		98C81C1B126453829F4747E3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				39A77593665254FBA5DB3379 /* PondCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4F7052950A3C5B19AF66DD56 /* main */ = {
+			isa = PBXGroup;
+			children = (
+				221896ED93FD522588015896 /* MyDataPond */,
+				9E729A2C31145C919728C244 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		221896ED93FD522588015896 /* MyDataPond */ = {
+			isa = PBXGroup;
+			children = (
+				FF2B5D0029A65AF58409D31A /* MyDataPondApp.swift */,
+				34EBA8AF768C5CDB860B6BAE /* Services */,
+				1F0080B8C1F45D96BDD2149D /* Views */,
+				404B4C54E8D858EAAF02626B /* Assets.xcassets */,
+				94B26E4F72B25956A4AF0698 /* Info.plist */,
+			);
+			path = MyDataPond;
+			sourceTree = "<group>";
+		};
+		34EBA8AF768C5CDB860B6BAE /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				CE81E6D16D0351C0B0ED86AB /* DriveStore.swift */,
+				22A15F271733598283679F77 /* FileOperations.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		1F0080B8C1F45D96BDD2149D /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				0A603E137B845BC5A920462D /* HomeView.swift */,
+				28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */,
+				F7FDCB0C58AF53589DE6C956 /* MovePickerView.swift */,
+				E75DEC160FAE564C8795FA17 /* Pickers.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		9E729A2C31145C919728C244 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				3AB69507DD8E55D19FCFC96C /* MyDataPond.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F21028B31CEC5E5BB15239A6 /* MyDataPond */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E428100631775FBE9DF85A4B /* Build configuration list for PBXNativeTarget "MyDataPond" */;
+			buildPhases = (
+				16885BB3D31D5A3DB6083C43 /* Sources */,
+				98C81C1B126453829F4747E3 /* Frameworks */,
+				A4B1C70D9C2F5B6EAEFBCF09 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MyDataPond;
+			packageProductDependencies = (
+				36B3CB5540715BB69C360381 /* PondCore */,
+			);
+			productName = MyDataPond;
+			productReference = 3AB69507DD8E55D19FCFC96C /* MyDataPond.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		338BA2328D065D67A49F714B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1700;
+			};
+			buildConfigurationList = 40A64B980CFD5750B197FDE2 /* Build configuration list for PBXProject "MyDataPond" */;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = 4F7052950A3C5B19AF66DD56;
+			packageReferences = (
+				807F198343D05701B6CD5BA3 /* PondCore */,
+			);
+			productRefGroup = 9E729A2C31145C919728C244 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F21028B31CEC5E5BB15239A6 /* MyDataPond */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A4B1C70D9C2F5B6EAEFBCF09 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1D2923970CD85A1EAF31C7F2 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		16885BB3D31D5A3DB6083C43 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BC452DCB56E8599FA4D77D10 /* MyDataPondApp.swift in Sources */,
+				766C1EBC18C1582E93A77EE9 /* DriveStore.swift in Sources */,
+				7EDFF6E6366155CEB12D5380 /* FileOperations.swift in Sources */,
+				5B589F2C13425F99B1516A20 /* HomeView.swift in Sources */,
+				E281C6D76CEC573A847BA643 /* FolderBrowserView.swift in Sources */,
+				B8F04C5B0A235623BB585563 /* MovePickerView.swift in Sources */,
+				C0A35645E74456AEA7F02C63 /* Pickers.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		DD1624D1357453A0A2CE1C5A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MyDataPond/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yuericlin.mydatapond;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		8B976E7BD3055F4882BBFD2A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MyDataPond/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yuericlin.mydatapond;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A869BB641A935B8EAD5E27B7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		C2E0A012D0AA5D90885BD071 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		E428100631775FBE9DF85A4B /* Build configuration list for PBXNativeTarget "MyDataPond" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD1624D1357453A0A2CE1C5A /* Debug */,
+				8B976E7BD3055F4882BBFD2A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		40A64B980CFD5750B197FDE2 /* Build configuration list for PBXProject "MyDataPond" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A869BB641A935B8EAD5E27B7 /* Debug */,
+				C2E0A012D0AA5D90885BD071 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		807F198343D05701B6CD5BA3 /* PondCore */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = PondCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		36B3CB5540715BB69C360381 /* PondCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 807F198343D05701B6CD5BA3 /* PondCore */;
+			productName = PondCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 338BA2328D065D67A49F714B /* Project object */;
+}

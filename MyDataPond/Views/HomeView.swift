@@ -1,0 +1,149 @@
+import SwiftUI
+import PondCore
+
+/// Home screen: drive card / connect empty state, plus the on-iPhone
+/// folder (REQ-DR-3, REQ-UI-1).
+struct HomeView: View {
+    @EnvironmentObject private var driveStore: DriveStore
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showFolderPicker = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("USB Drive") {
+                    driveSection
+                }
+                Section("iPhone") {
+                    NavigationLink {
+                        FolderBrowserView(
+                            folder: driveStore.localRoot,
+                            root: driveStore.localRoot,
+                            rootTitle: "On My iPhone",
+                            title: "On My iPhone",
+                            kind: .local
+                        )
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("On My iPhone")
+                                Text("Files copied here also appear in the Files app.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "iphone")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("MyDataPond")
+            .sheet(isPresented: $showFolderPicker) {
+                FolderPicker { url in
+                    do {
+                        try driveStore.connect(to: url)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            }
+            .alert("Could not connect", isPresented: errorBinding) {
+                Button("OK", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    driveStore.recheck()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var driveSection: some View {
+        switch driveStore.state {
+        case .noDrive:
+            VStack(alignment: .leading, spacing: 12) {
+                Label("No drive connected", systemImage: "externaldrive.badge.questionmark")
+                    .font(.headline)
+                Text("Plug a USB-C thumb drive into your iPhone, tap Connect Drive, then select the drive itself (its root folder). MyDataPond remembers it, so next time it reconnects on its own.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button {
+                    showFolderPicker = true
+                } label: {
+                    Label("Connect Drive", systemImage: "externaldrive.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(.vertical, 4)
+
+        case .connected(let info):
+            NavigationLink {
+                FolderBrowserView(
+                    folder: info.root,
+                    root: info.root,
+                    rootTitle: info.name,
+                    title: info.name,
+                    kind: .drive
+                )
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(info.name, systemImage: "externaldrive.fill")
+                        .font(.headline)
+                    if info.totalCapacity > 0 {
+                        ProgressView(
+                            value: PondFormat.capacityFraction(
+                                used: info.totalCapacity - info.freeCapacity,
+                                total: info.totalCapacity
+                            )
+                        )
+                        Text("\(PondFormat.byteSize(info.freeCapacity)) free of \(PondFormat.byteSize(info.totalCapacity))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Capacity unavailable")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Button(role: .destructive) {
+                driveStore.forgetDrive()
+            } label: {
+                Label("Forget This Drive", systemImage: "externaldrive.badge.minus")
+            }
+
+        case .unavailable(let name):
+            VStack(alignment: .leading, spacing: 12) {
+                Label("\(name) is not connected", systemImage: "externaldrive.badge.xmark")
+                    .font(.headline)
+                Text("Plug the drive back in and return to MyDataPond, or select it again.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button {
+                    showFolderPicker = true
+                } label: {
+                    Label("Select Drive Again", systemImage: "externaldrive.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(.vertical, 4)
+            Button(role: .destructive) {
+                driveStore.forgetDrive()
+            } label: {
+                Label("Forget This Drive", systemImage: "externaldrive.badge.minus")
+            }
+        }
+    }
+
+    private var errorBinding: Binding<Bool> {
+        Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )
+    }
+}

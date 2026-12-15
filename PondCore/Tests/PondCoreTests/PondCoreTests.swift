@@ -1,0 +1,114 @@
+import XCTest
+@testable import PondCore
+
+final class PondCoreTests: XCTestCase {
+    private func entry(_ name: String, dir: Bool = false, size: Int64 = 0, modified: TimeInterval = 0) -> FileEntry {
+        FileEntry(name: name, isDirectory: dir, size: size, modified: Date(timeIntervalSince1970: modified))
+    }
+
+    // REQ-BR-3: folders first, then name ascending, case-insensitive.
+    func testREQ_BR_3_foldersFirstThenName() {
+        let entries = [entry("banana.txt"), entry("Photos", dir: true), entry("Apple.txt"), entry("docs", dir: true)]
+        let sorted = PondSort.sorted(entries, by: .name, ascending: true)
+        XCTAssertEqual(sorted.map(\.name), ["docs", "Photos", "Apple.txt", "banana.txt"])
+    }
+
+    // REQ-BR-3: descending reverses within each group, folders still first.
+    func testREQ_BR_3_descendingKeepsFoldersFirst() {
+        let entries = [entry("a.txt"), entry("z.txt"), entry("m", dir: true)]
+        let sorted = PondSort.sorted(entries, by: .name, ascending: false)
+        XCTAssertEqual(sorted.map(\.name), ["m", "z.txt", "a.txt"])
+    }
+
+    // REQ-BR-3: sort by size and by date.
+    func testREQ_BR_3_sortBySizeAndDate() {
+        let entries = [
+            entry("big.bin", size: 900, modified: 100),
+            entry("small.bin", size: 10, modified: 300),
+            entry("mid.bin", size: 100, modified: 200),
+        ]
+        XCTAssertEqual(
+            PondSort.sorted(entries, by: .size, ascending: true).map(\.name),
+            ["small.bin", "mid.bin", "big.bin"]
+        )
+        XCTAssertEqual(
+            PondSort.sorted(entries, by: .date, ascending: false).map(\.name),
+            ["small.bin", "mid.bin", "big.bin"]
+        )
+    }
+
+    // REQ-BR-2: search is case- and diacritic-insensitive.
+    func testREQ_BR_2_searchFolding() {
+        XCTAssertTrue(PondSearch.matches(name: "Résumé.pdf", query: "resume"))
+        XCTAssertTrue(PondSearch.matches(name: "PHOTO_001.JPG", query: "photo"))
+        XCTAssertFalse(PondSearch.matches(name: "notes.txt", query: "photo"))
+        XCTAssertTrue(PondSearch.matches(name: "anything", query: "  "))
+    }
+
+    func testREQ_BR_2_filter() {
+        let entries = [entry("cat.jpg"), entry("dog.jpg"), entry("catalog.pdf")]
+        XCTAssertEqual(PondSearch.filter(entries, query: "cat").map(\.name), ["cat.jpg", "catalog.pdf"])
+    }
+
+    // REQ-CP-2: unique destination names.
+    func testREQ_CP_2_uniqueNameFree() {
+        XCTAssertEqual(
+            PondNaming.uniqueName(for: "a.txt", isDirectory: false, existing: ["b.txt"]),
+            "a.txt"
+        )
+    }
+
+    func testREQ_CP_2_uniqueNameCollision() {
+        XCTAssertEqual(
+            PondNaming.uniqueName(for: "a.txt", isDirectory: false, existing: ["a.txt"]),
+            "a 2.txt"
+        )
+        XCTAssertEqual(
+            PondNaming.uniqueName(for: "a.txt", isDirectory: false, existing: ["a.txt", "a 2.txt", "A 3.TXT"]),
+            "a 4.txt"
+        )
+    }
+
+    func testREQ_CP_2_uniqueNameFolderAndExtensionless() {
+        XCTAssertEqual(
+            PondNaming.uniqueName(for: "My.Folder", isDirectory: true, existing: ["My.Folder"]),
+            "My.Folder 2"
+        )
+        XCTAssertEqual(
+            PondNaming.uniqueName(for: "README", isDirectory: false, existing: ["README"]),
+            "README 2"
+        )
+        XCTAssertEqual(
+            PondNaming.uniqueName(for: ".hidden", isDirectory: false, existing: [".hidden"]),
+            ".hidden 2"
+        )
+    }
+
+    // REQ-OP-1: name validation.
+    func testREQ_OP_1_validNames() {
+        XCTAssertTrue(PondNaming.isValidName("Report 2026.pdf"))
+        XCTAssertFalse(PondNaming.isValidName(""))
+        XCTAssertFalse(PondNaming.isValidName("   "))
+        XCTAssertFalse(PondNaming.isValidName("a/b"))
+        XCTAssertFalse(PondNaming.isValidName(".."))
+        XCTAssertFalse(PondNaming.isValidName("a:b"))
+    }
+
+    // REQ-BR-1 / REQ-DR-3: byte formatting.
+    func testREQ_BR_1_byteSize() {
+        XCTAssertEqual(PondFormat.byteSize(0), "0 B")
+        XCTAssertEqual(PondFormat.byteSize(512), "512 B")
+        XCTAssertEqual(PondFormat.byteSize(1000), "1 KB")
+        XCTAssertEqual(PondFormat.byteSize(1500), "1.5 KB")
+        XCTAssertEqual(PondFormat.byteSize(2_000_000_000), "2 GB")
+        XCTAssertEqual(PondFormat.byteSize(64_000_000_000), "64 GB")
+    }
+
+    // REQ-DR-3: capacity fraction clamping.
+    func testREQ_DR_3_capacityFraction() {
+        XCTAssertEqual(PondFormat.capacityFraction(used: 50, total: 100), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(PondFormat.capacityFraction(used: 10, total: 0), 0)
+        XCTAssertEqual(PondFormat.capacityFraction(used: 200, total: 100), 1)
+        XCTAssertEqual(PondFormat.capacityFraction(used: -5, total: 100), 0)
+    }
+}
