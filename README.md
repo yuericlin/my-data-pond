@@ -42,9 +42,11 @@ NTFS drives do not mount on iPhone.
   turned off in settings), the MyDataPond folders, plus folders
   and files you pick (each can be turned off/on in settings
   without deleting anything), showing Local / Remote / Synced / Missing
-  status with keyword search, sorting (long-press a sort button to
-  filter that column: name substring, type, created date/range,
-  size range, status, location), Load More paging, and
+  status and a thumbnail per row (Photos and image/video/PDF
+  files; type icon otherwise), with keyword search, sorting
+  (long-press a sort button to filter that column: name substring,
+  type, created date/range, size range, status, location),
+  Load More paging, and
   multi-select actions — Copy to Drive, Move to Drive (removes the
   iPhone copy after the drive copy is verified), and Bring Back
   from Drive — one local and one remote copy at most, originals

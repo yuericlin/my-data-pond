@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import QuickLookThumbnailing
 import UIKit
 import PondCore
 
@@ -404,6 +405,9 @@ struct ManagedFilesView: View {
 
     private func row(for entry: PondManagedEntry) -> some View {
         HStack(alignment: .top, spacing: 12) {
+            // REQ-MI-12: thumbnail at the left of the row.
+            ManagedThumbnailView(entry: entry)
+
             Image(systemName: selectedIDs.contains(entry.id)
                 ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(selectedIDs.contains(entry.id)
@@ -555,6 +559,159 @@ struct ManagedFilesView: View {
             set: { if !$0 { store.errorMessage = nil } }
         )
     }
+}
+
+/// REQ-MI-12: square thumbnail at the left of a Managed Files
+/// row. Photos entries load from PhotoKit; image/video/PDF files
+/// from QuickLook thumbnailing at the present copy's URL; anything
+/// else (non-media, Missing, unresolvable) shows a type icon in
+/// the same square. Loads lazily per visible row (.task), cached
+/// in memory; scanning does no thumbnail work.
+private struct ManagedThumbnailView: View {
+    var entry: PondManagedEntry
+
+    @EnvironmentObject private var store: ManagedIndexStore
+    @Environment(\.displayScale) private var displayScale
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 48
+    @State private var image: UIImage?
+    /// Key of the load currently shown; guards against a late
+    /// callback landing on a reused row for another entry.
+    @State private var loadedKey: String?
+
+    /// Identity of what the thumbnail shows: entry, its copies,
+    /// size/modified (a changed file re-loads), and a size bucket
+    /// so Dynamic Type changes do not thrash the cache.
+    private var cacheKey: String {
+        let bucket = Int(side / 16)
+        return [
+            entry.id,
+            String(entry.size),
+            String(Int(entry.modified.timeIntervalSince1970)),
+            entry.local?.sourceID ?? entry.local?.relativePath ?? "-",
+            entry.remote?.relativePath ?? "-",
+            String(bucket),
+        ].joined(separator: "|")
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(.quaternary)
+                .frame(width: side, height: side)
+                .overlay {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: side, height: side)
+                    } else {
+                        Image(systemName: placeholderIcon)
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            if PondMedia.kind(forFileName: entry.name) == .video {
+                Image(systemName: "play.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .shadow(radius: 2)
+                    .padding(2)
+            }
+        }
+        .accessibilityHidden(true)
+        .task(id: cacheKey) { load() }
+    }
+
+    private var placeholderIcon: String {
+        switch PondMedia.kind(forFileName: entry.name) {
+        case .image: return "photo"
+        case .video: return "film"
+        case nil:
+            switch (entry.name as NSString).pathExtension.lowercased() {
+            case "pdf": return "doc.richtext"
+            case "mp3", "m4a", "wav", "aac", "flac": return "music.note"
+            case "zip", "rar", "7z", "tar", "gz": return "archivebox"
+            case "txt", "md", "rtf", "doc", "docx", "pages": return "doc.text"
+            case "xls", "xlsx", "csv", "numbers": return "tablecells"
+            case "ppt", "pptx", "key": return "rectangle.on.rectangle"
+            default: return "doc"
+            }
+        }
+    }
+
+    @MainActor
+    private func load() {
+        let key = cacheKey
+        if loadedKey != key { image = nil }
+        loadedKey = key
+        if let cached = ManagedThumbnailCache.shared.object(forKey: key as NSString) {
+            image = cached
+            return
+        }
+        // Photos copy present: PhotoKit thumbnail for the asset.
+        // Network access stays off — a 100-row list must not start
+        // an iCloud download storm; Photos keeps local thumbnails
+        // for most assets, and the icon covers the rest.
+        if entry.localPresent, entry.local?.kind == .photos,
+           let assetID = entry.local?.sourceID {
+            let fetched = PHAsset.fetchAssets(
+                withLocalIdentifiers: [assetID], options: nil)
+            guard let asset = fetched.firstObject else { return }
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .opportunistic
+            options.resizeMode = .fast
+            options.isNetworkAccessAllowed = false
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: CGSize(
+                    width: side * displayScale,
+                    height: side * displayScale),
+                contentMode: .aspectFill,
+                options: options
+            ) { result, _ in
+                // Opportunistic: degraded first, then final.
+                guard let result else { return }
+                Task { @MainActor in
+                    guard loadedKey == key else { return }
+                    image = result
+                    ManagedThumbnailCache.shared.setObject(
+                        result, forKey: key as NSString)
+                }
+            }
+            return
+        }
+        // File copy: QuickLook thumbnail (image/video/PDF only).
+        guard PondMedia.hasThumbnail(forFileName: entry.name),
+              let target = store.previewTarget(for: entry)
+        else { return }
+        let request = QLThumbnailGenerator.Request(
+            fileAt: target.url,
+            size: CGSize(width: side, height: side),
+            scale: displayScale,
+            representationTypes: .thumbnail)
+        QLThumbnailGenerator.shared.generateRepresentations(for: request) {
+            representation, _, _ in
+            let result = representation?.uiImage
+            Task { @MainActor in
+                target.accessing?.stopAccessingSecurityScopedResource()
+                guard loadedKey == key, let result else { return }
+                image = result
+                ManagedThumbnailCache.shared.setObject(
+                    result, forKey: key as NSString)
+            }
+        }
+    }
+}
+
+/// REQ-MI-12: in-memory row-thumbnail cache (NSCache evicts under
+/// memory pressure). Keyed by ManagedThumbnailView.cacheKey.
+private enum ManagedThumbnailCache {
+    static let shared: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 300
+        return cache
+    }()
 }
 
 /// REQ-MI-9: filter sheet for one sort-bar column, opened by

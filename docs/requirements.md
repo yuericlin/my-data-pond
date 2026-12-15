@@ -257,3 +257,16 @@ authorization answer and the library is read through PhotoKit.
   still forgets the pick entirely. Built-in MyDataPond folders
   stay always-managed; Photos keeps its own toggle (REQ-MI-10).
   (Toggle/reconcile/count unit-tested.)
+- **REQ-MI-12** Row thumbnails: each Managed Files row shows a
+  square thumbnail at its left (size scales with Dynamic Type,
+  rounded corners, aspect-fill), because names alone (UUID-named
+  Photos assets) do not identify a file. Photos entries load the
+  asset's PhotoKit thumbnail (opportunistic delivery, **no iCloud
+  download** — local thumbnails only, so a long list cannot start
+  a download storm); image/video/PDF files load a QuickLook
+  thumbnail of the present copy (local preferred, security-scoped
+  access released after generation); non-media, Missing, and
+  unresolvable entries show a type icon in the same square, and
+  video rows carry a play badge. Thumbnails load lazily for
+  visible rows only, are cached in memory, and scanning does no
+  thumbnail work. (Eligibility unit-tested.)

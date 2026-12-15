@@ -35,4 +35,13 @@ public enum PondMedia {
         if videoExtensions.contains(ext) { return .video }
         return nil
     }
+
+    /// REQ-MI-12: whether a Managed Files row should try to load a
+    /// thumbnail for this file name — image/video media, plus PDF
+    /// (QuickLook thumbnailing renders its first page). Everything
+    /// else shows a type icon.
+    public static func hasThumbnail(forFileName name: String) -> Bool {
+        if kind(forFileName: name) != nil { return true }
+        return name.lowercased().hasSuffix(".pdf")
+    }
 }
