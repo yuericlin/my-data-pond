@@ -12,7 +12,8 @@ MyDataPond works like this:
 
 1. Plug a USB-C thumb drive into your iPhone (iPhone 15 or later; older
    models need Apple's Lightning-to-USB adapter).
-2. Open MyDataPond and tap **Connect Drive**.
+2. Open MyDataPond and tap **Connect Drive** in the banner (or in
+   Settings, gear top left).
 3. In the system picker, select **the drive itself** (its root folder).
    That one grant gives MyDataPond access to the whole drive.
 4. MyDataPond remembers the drive, so next time you plug it in, it
@@ -31,12 +32,30 @@ NTFS drives do not mount on iPhone.
 - Copy files between the drive and the app's MyDataPond folder, which
   also appears in the Files app; copies never overwrite — a colliding
   name becomes "name 2.ext"
-- Browse Photos (Recents and albums), copy original photos/videos to
-  the drive, and save image/video files from the drive back to Photos
+- Photos is a managed source (below): copy/move original
+  photos/videos to the drive from Managed Files, and save
+  image/video files from the drive back to Photos
 - Import files/folders from the iPhone into the current drive folder
 - Share files through the system share sheet
 - Managed drives: a hidden `.my-data-pond` folder marks a drive as
   managed by My Data Pond (asked once per drive, never re-asked)
+- Managed Files is the root view (Connect Drive is in its banner;
+  drive status, Browse/Manage/Forget Drive are in Settings, gear
+  top left):
+  a versioned index (on the iPhone and in the drive's
+  `.my-data-pond/index.json`) of Photos (built-in source, can be
+  turned off in settings), the MyDataPond folders, plus folders
+  and files you pick (each can be turned off/on in settings
+  without deleting anything), showing Local / Remote / Synced / Missing
+  status and a thumbnail per row (Photos and image/video/PDF
+  files; type icon otherwise), with keyword search, sorting
+  (long-press a sort button to filter that column: name substring,
+  type, created date/range, size range, status, location),
+  Load More paging, and
+  multi-select actions — Copy to Drive, Move to Drive (removes the
+  iPhone copy after the drive copy is verified), and Bring Back
+  from Drive — one local and one remote copy at most, originals
+  stay in place unless you move them
 - Graceful handling when the drive is unplugged
 
 ## Build from source

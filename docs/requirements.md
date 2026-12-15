@@ -26,7 +26,8 @@ iPhone and iPad (iOS 17+).
   (plus the drive name) in UserDefaults and reconnects on later launches
   and when the app becomes active, without asking again. A stale bookmark
   is refreshed when possible.
-- **REQ-DR-3** Capacity: home shows the drive name, a capacity bar, and
+- **REQ-DR-3** Capacity: Settings' USB Drive section shows the
+  drive name and
   free-of-total space from `volumeTotalCapacityKey` and the first
   positive of `volumeAvailableCapacityKey`, important/opportunistic-usage
   readings, and filesystem free size (important-usage reads 0 on external
@@ -40,12 +41,13 @@ iPhone and iPad (iOS 17+).
   root marks the drive as managed by My Data Pond. It holds
   `drive.json` (drive ID, display name, managed date); a folder
   without `drive.json` is still managed and the file is filled in
-  best-effort. Home shows a "Managed by My Data Pond" badge.
+  best-effort. Settings shows "Managed by My Data Pond".
 - **REQ-DR-6** Ask once: connecting an unmanaged drive asks once
   ("Manage this drive with My Data Pond?"); the answer is remembered
   per drive (volume UUID, else name + capacity). Declining shows
-  "Not managed" with a Manage button to opt in later; it never
-  re-asks for that drive.
+  "Not managed"; Manage Drive in Settings opts in later
+  (a small banner notes it, without nagging); it never re-asks
+  for that drive.
 - **REQ-DR-7** The `.my-data-pond` folder never appears in listings,
   search, or folder pickers (explicit exclusion, case-insensitive —
   dotfile hiding is not guaranteed on FAT/exFAT).
@@ -96,21 +98,20 @@ iPhone and iPad (iOS 17+).
 Photos is not a folder, so there is no bookmark: iOS remembers the
 authorization answer and the library is read through PhotoKit.
 
-- **REQ-PH-1** Remembered access: first opening Photos requests
-  read/write authorization once. Full and limited access browse
-  normally (limited shows a banner explaining only selected photos are
-  visible, with Settings guidance); denied/restricted shows a plain
-  explanation and an Open Settings button. Returning from Settings
-  re-checks the status.
-- **REQ-PH-2** Browse: Recents plus user albums (title and count),
-  newest first, thumbnail grid with selection checkmarks and video
-  durations; multi-select with a selected count and Clear.
-- **REQ-PH-3** Copy out: selected photos/videos copy as their original
-  files (HEIC/MOV etc., Live Photos include the paired video; iCloud
-  originals may download) to a folder picked on the connected drive
-  (disabled with an explanation when no drive is connected) or to the
-  MyDataPond folder. Original filenames, unique-named on collision
-  (REQ-CP-2); partial failures report how many copied.
+- **REQ-PH-1** Remembered access: Photos is a managed source
+  (REQ-MI-10), not a separate browser. When its toggle is on and
+  access is undecided, Managed Files shows a banner offering the
+  one-time read/write request instead of prompting silently;
+  limited access indexes only selected items (banner notes it);
+  denied/restricted shows a banner with Open Settings guidance.
+  Returning from Settings re-checks the status.
+- **REQ-PH-2** (Removed: the Photos album browser. Photos items
+  appear in Managed Files with thumbnails, REQ-MI-12.)
+- **REQ-PH-3** Copy out: Copy/Move to Drive export a Photos
+  item's original file (HEIC/MOV etc., Live Photos include the
+  paired video; iCloud originals may download) into the drive's
+  `MyDataPond/` folder under its original filename, unique-named
+  on collision (REQ-CP-2, REQ-MI-4/REQ-MI-10).
 - **REQ-PH-4** Save to Photos: image/video files in the drive or
   MyDataPond folder offer Save to Photos in the context menu, adding
   the file to the Photos library (add-only authorization requested if
@@ -121,9 +122,159 @@ authorization answer and the library is read through PhotoKit.
 
 ## REQ-UI — Interface
 
-- **REQ-UI-1** Home: drive card or connect empty state explaining the
-  plug-in → Connect → select-root flow, plus the iPhone section with
-  Photos and MyDataPond entries.
+- **REQ-UI-1** Root view: the app launches into Managed Files
+  (there is no Home page and no drive menu). Gear (top left)
+  opens Settings, refresh is top right. Banners carry the
+  connect action when no drive is connected and the ask-once
+  manage prompt (REQ-DR-6); drive status/capacity, Connect/
+  Select Again, Browse Drive, Manage Drive, and Forget This
+  Drive live in Settings' USB Drive section. There are no
+  separate Photos or MyDataPond folder browsers — those files
+  are in Managed Files.
 - **REQ-UI-2** No hard-coded font sizes: semantic text styles /
   `@ScaledMetric` only, so Dynamic Type works.
 - **REQ-UI-3** Universal app: iPhone portrait, iPad all orientations.
+
+## REQ-MI — Managed files index
+
+- **REQ-MI-1** Index files: a versioned index (`"version": 1`) is
+  stored locally in Application Support and, on a managed drive, at
+  `.my-data-pond/index.json`. Both hold the same entry set after
+  reconciliation. An unreadable or unknown-version index is rebuilt
+  from a scan instead of crashing. (Round-trip unit-tested.)
+- **REQ-MI-2** Managed set and metadata: managed files are the
+  contents of the managed folders (iPhone `MyDataPond/` and the
+  drive's `MyDataPond/`), the Photos library (REQ-MI-10, toggle
+  default on), plus user-picked remembered local/remote
+  files and folders. Each entry stores identity (stable ID), name,
+  size, created/modified times, type, SHA-256 when computed (lazily,
+  when a copy/move/bring-back is made — scanning does not hash), local
+  and/or remote location, and indexed/updated timestamps. Existing
+  files are indexed in place: an original is never copied into its
+  own side's managed folder.
+- **REQ-MI-3** Main view: Managed Files (the root view, REQ-UI-1)
+  lists every
+  managed file with name, time, type, size, sync-status pill
+  (**Local / Remote / Synced / Missing** — both sides present reads
+  "Synced"), and location. A keyword textbox filters by name and
+  location; the top 100 filtered files show by default with a
+  **Load More** button adding 100 at a time ("Showing X of Y"),
+  resetting to 100 when search or sort changes. Sorting is a
+  horizontal slide/tap bar (Name · Time · Type · Size · Status ·
+  Location); tapping the active field flips direction.
+  (Filter/sort/paging unit-tested.)
+- **REQ-MI-4** Copy / Move / Bring Back, two copies max: one file
+  has at most one local and one remote copy. **Copy to Drive**
+  (Local only) copies into the drive's `MyDataPond/` folder, the
+  iPhone original stays, status becomes Synced. **Move to Drive**
+  (Local or Synced) ends Remote: a Local file is copied to the
+  drive's `MyDataPond/` folder and its iPhone original is deleted
+  only after the drive copy is verified (size, and SHA-256 when
+  known); a Synced file's iPhone copy is deleted after its drive
+  copy is verified. Move always asks for confirmation first,
+  stating how many files will be removed from the iPhone; if the
+  iPhone copy cannot be removed after copying, the file is Synced
+  and the summary says so — nothing is lost. After a Move the
+  entry's local location is cleared, so rescans keep it Remote
+  (not Missing). **Bring Back from Drive** (Remote only) copies
+  into the iPhone `MyDataPond/` folder, the drive copy stays,
+  status becomes Synced. Remote/Missing files cannot copy or
+  move; Local/Synced/Missing cannot be brought back. New copies
+  land only in the other side's managed folder
+  (`MyDataPond/<name>`, unique-named on collision); originals are
+  never copied into their own side's managed folder. Both indexes
+  are updated after every action. (Eligibility and
+  move-then-reconcile unit-tested.)
+- **REQ-MI-5** Settings: a gear page configures local and remote
+  folders and individual files (add via document picker, toggle
+  off/on per REQ-MI-11, remove = stop managing and forget the
+  pick, files are not deleted). The built-in MyDataPond
+  folders are always managed and shown as such. Only the currently
+  connected drive and local locations are shown — never
+  disconnected drives.
+- **REQ-MI-6** Reconcile: on connect/refresh the managed set is
+  scanned (skipping `.my-data-pond` and hidden files), local and
+  remote indexes are merged (match by ID, then SHA-256, then
+  name + size + modified time), scanned copies attach to existing
+  entries, and indexed copies that vanished are marked Missing
+  rather than silently dropped. With no managed drive connected,
+  remote state keeps its last known value. Both indexes are
+  written back. (Merge/reconcile unit-tested.)
+- **REQ-MI-7** Preview: a present copy can be previewed with Quick
+  Look from the row's context menu.
+- **REQ-MI-8** Multi-selection: rows toggle a checkmark, with a
+  selection count and Clear. **Select All selects every currently
+  filtered file, not just the visible 100.** Batch Copy to Drive /
+  Move to Drive / Bring Back act on the whole selection, show the
+  eligible count ("Copy to Drive 12"), skip ineligible selections
+  (Synced/Remote/Missing for Copy; Remote/Missing for Move;
+  Local/Synced/Missing for Bring Back), and report a summary
+  including skipped, partial (copied but iPhone copy not removed),
+  and failed files. (Eligibility filtering unit-tested.)
+- **REQ-MI-9** Long-press column filters: on the sort bar, tap
+  sorts (tap again flips) and **long-press opens that column's
+  filter sheet**. Name: case/diacritic-insensitive substring.
+  Type: multi-choice checklist of types present, with counts.
+  Time: created date as a single day or a from–to range (inclusive;
+  files with no created date are excluded while active). Size:
+  min–max MB range, empty field unbounded. Status: multi-choice
+  Local/Remote/Synced/Missing. Location: multi-choice of location
+  labels present (side + root, e.g. "Drive Photos"), with counts;
+  a file matches when either copy's label is selected. Filters
+  AND-combine with each other and the keyword search; a button with
+  an active filter shows a funnel + count; Clear Filters (and
+  per-sheet clear) removes them; any filter change resets paging
+  to the top 100, and Select All still means all filtered files.
+  (Filter model/apply/distinct-counts unit-tested.)
+- **REQ-MI-10** Photos built-in source: Photos is a built-in local
+  managed source with a **Manage Photos toggle in Settings,
+  default ON** (persisted). On + authorized: every photo/video
+  asset is indexed in place (original filename, created/modified
+  dates, type, primary-resource size, location "iPhone Photos";
+  SHA-256 lazily at copy time) — scanning reads metadata only.
+  Limited access indexes only the selected assets and says so.
+  Access never decided: Managed Files shows an "Allow Photos
+  Access" banner button instead of prompting silently; denied
+  shows Settings guidance. **Turning the toggle off** removes
+  Photos entries from the managed set (Photos-only entries
+  disappear, Synced entries become Remote) and never deletes a
+  photo; turning it back on rescans and re-attaches (asset ID,
+  then hash/name+size+time). An asset deleted in Photos is marked
+  Missing like any vanished copy. Copy to Drive exports the
+  original (Live Photo paired video alongside, iCloud originals
+  may download) into the drive's `MyDataPond/` → Synced. Move to
+  Drive verifies the drive copy, then deletes the moved assets
+  in one PhotoKit request (one system confirmation); cancelling
+  leaves them Synced — nothing lost. Bring Back is unchanged
+  (iPhone `MyDataPond/`). Preview exports the original to a temp
+  file for Quick Look. The `photos` location kind is additive in
+  index version 1; older indexes decode unchanged.
+  (Toggle/reconcile unit-tested.)
+- **REQ-MI-11** Per-source toggle: every user-picked source (local
+  and remote folders and individual files) has an **enabled toggle
+  in Settings, default ON**, persisted with the pick (sources saved
+  before this requirement decode as enabled). The Settings row
+  shows name, Folder/File, the drive-relative path for remote
+  picks, the file count from the current index, the toggle, and
+  Remove. **Turning a source off** stops scanning it and drops its
+  locations from the managed set on refresh — only-that-side
+  entries disappear, Synced entries become one-sided (Remote for a
+  local pick, Local for a remote pick), nothing is marked Missing
+  and no file is deleted; the pick is remembered, so turning it
+  back on rescans and re-attaches (hash/name+size+time). Remove
+  still forgets the pick entirely. Built-in MyDataPond folders
+  stay always-managed; Photos keeps its own toggle (REQ-MI-10).
+  (Toggle/reconcile/count unit-tested.)
+- **REQ-MI-12** Row thumbnails: each Managed Files row shows a
+  square thumbnail at its left (size scales with Dynamic Type,
+  rounded corners, aspect-fill), because names alone (UUID-named
+  Photos assets) do not identify a file. Photos entries load the
+  asset's PhotoKit thumbnail (opportunistic delivery, **no iCloud
+  download** — local thumbnails only, so a long list cannot start
+  a download storm); image/video/PDF files load a QuickLook
+  thumbnail of the present copy (local preferred, security-scoped
+  access released after generation); non-media, Missing, and
+  unresolvable entries show a type icon in the same square, and
+  video rows carry a play badge. Thumbnails load lazily for
+  visible rows only, are cached in memory, and scanning does no
+  thumbnail work. (Eligibility unit-tested.)

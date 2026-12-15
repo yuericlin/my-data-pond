@@ -10,7 +10,7 @@ import re
 import uuid
 
 MARKETING_VERSION = "1.0"
-CURRENT_PROJECT_VERSION = "2"
+CURRENT_PROJECT_VERSION = "3"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "MyDataPond.xcodeproj", "project.pbxproj")
@@ -34,12 +34,13 @@ def I(name):
 sources = [
     "MyDataPond/MyDataPondApp.swift",
     "MyDataPond/Services/DriveStore.swift",
+    "MyDataPond/Services/ManagedIndexStore.swift",
     "MyDataPond/Services/FileOperations.swift",
     "MyDataPond/Services/PhotosService.swift",
-    "MyDataPond/Views/HomeView.swift",
+    "MyDataPond/Views/ManagedFilesView.swift",
+    "MyDataPond/Views/ManagedSettingsView.swift",
     "MyDataPond/Views/FolderBrowserView.swift",
     "MyDataPond/Views/MovePickerView.swift",
-    "MyDataPond/Views/PhotosView.swift",
     "MyDataPond/Views/Pickers.swift",
 ]
 resources = [
@@ -261,7 +262,7 @@ common_target = {
     "INFOPLIST_FILE": "MyDataPond/Info.plist",
     "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
     "MARKETING_VERSION": MARKETING_VERSION,
-    "PRODUCT_BUNDLE_IDENTIFIER": "com.yuericlin.mydatapond",
+    "PRODUCT_BUNDLE_IDENTIFIER": "com.lys.mydatapond",
     "PRODUCT_NAME": '"$(TARGET_NAME)"',
     "SWIFT_EMIT_LOC_STRINGS": "YES",
     "SWIFT_VERSION": "6.0",

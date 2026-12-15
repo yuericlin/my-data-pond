@@ -1,0 +1,759 @@
+import Foundation
+
+/// REQ-MI-1...REQ-MI-11: the managed-files index.
+///
+/// One logical file has at most two copies: one local (iPhone) and one
+/// remote (managed USB drive). Existing files are indexed in place; a
+/// new copy is only ever created in the other side's managed folder
+/// (`MyDataPond/`) when the user copies/moves it to the drive or
+/// brings it back. This file is the pure
+/// model + merge/filter/sort/paging logic; the app owns scanning,
+/// hashing, copying, and persistence. Foundation-only (Linux-safe).
+
+public enum PondManagedSide: String, Codable, Equatable, Sendable {
+    case local
+    case remote
+}
+
+/// Where one copy of a file lives. `relativePath` is interpreted by
+/// `kind`:
+/// - managedFolder: path inside that side's `MyDataPond/` folder.
+/// - pickedFolder: path inside the user-picked folder `sourceID`
+///   (local picks are bookmarks; remote picks are relative to the
+///   drive root, and `relativePath` is then drive-root-relative).
+/// - pickedFile: the user-picked file itself; `relativePath` is its
+///   name (local) or drive-root-relative path (remote).
+/// - photos: a Photos library asset (local only, REQ-MI-10);
+///   `sourceID` is the asset's local identifier and `relativePath`
+///   its original filename. Additive in index version 1: older
+///   indexes without it decode unchanged.
+public struct PondManagedLocation: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Equatable, Sendable {
+        case managedFolder
+        case pickedFolder
+        case pickedFile
+        case photos
+    }
+
+    public var kind: Kind
+    /// Identifies the picked source; nil for the built-in managed folder.
+    public var sourceID: String?
+    /// Display name of the root this path hangs from, e.g. "MyDataPond"
+    /// or the picked folder's name.
+    public var rootName: String
+    public var relativePath: String
+    /// False when the last scan of that side did not find the file.
+    /// The entry is kept (status Missing / one-sided), never dropped
+    /// silently (REQ-MI-6).
+    public var present: Bool
+
+    public init(
+        kind: Kind,
+        sourceID: String? = nil,
+        rootName: String,
+        relativePath: String,
+        present: Bool = true
+    ) {
+        self.kind = kind
+        self.sourceID = sourceID
+        self.rootName = rootName
+        self.relativePath = relativePath
+        self.present = present
+    }
+
+    /// Human-readable location, e.g. "MyDataPond/Photos/cat.jpg".
+    public var displayPath: String {
+        relativePath.isEmpty ? rootName : "\(rootName)/\(relativePath)"
+    }
+
+    /// Identity of the slot this location occupies, for matching a
+    /// scanned file back to its index entry.
+    public var slotKey: String {
+        "\(kind.rawValue)|\(sourceID ?? "")|\(relativePath.lowercased())"
+    }
+}
+
+/// REQ-MI-3: sync status shown in the main view. A file present on
+/// both sides is "Synced" (never "Both").
+public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterable {
+    case local
+    case remote
+    case synced
+    case missing
+
+    public var label: String {
+        switch self {
+        case .local: return "Local"
+        case .remote: return "Remote"
+        case .synced: return "Synced"
+        case .missing: return "Missing"
+        }
+    }
+
+    /// Sort rank for the Status sort key.
+    public var rank: Int {
+        switch self {
+        case .synced: return 0
+        case .local: return 1
+        case .remote: return 2
+        case .missing: return 3
+        }
+    }
+}
+
+/// One managed file: identity plus all metadata we can gather
+/// (REQ-MI-1/REQ-MI-2). `sha256` is filled in lazily — when a copy is
+/// made by a copy/move/bring-back — because hashing every file on scan would be
+/// slow on a large drive.
+public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var size: Int64
+    public var created: Date?
+    public var modified: Date
+    /// Lowercased file extension, or a UTI string when the app knows
+    /// one. Empty when the file has no extension.
+    public var type: String
+    public var sha256: String?
+    public var local: PondManagedLocation?
+    public var remote: PondManagedLocation?
+    public var indexedAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        size: Int64,
+        created: Date? = nil,
+        modified: Date,
+        type: String,
+        sha256: String? = nil,
+        local: PondManagedLocation? = nil,
+        remote: PondManagedLocation? = nil,
+        indexedAt: Date,
+        updatedAt: Date
+    ) {
+        self.id = id
+        self.name = name
+        self.size = size
+        self.created = created
+        self.modified = modified
+        self.type = type
+        self.sha256 = sha256
+        self.local = local
+        self.remote = remote
+        self.indexedAt = indexedAt
+        self.updatedAt = updatedAt
+    }
+
+    public var localPresent: Bool { local?.present ?? false }
+    public var remotePresent: Bool { remote?.present ?? false }
+
+    /// REQ-MI-3: derived from which copies the last scan found.
+    public var status: PondManagedStatus {
+        switch (localPresent, remotePresent) {
+        case (true, true): return .synced
+        case (true, false): return .local
+        case (false, true): return .remote
+        case (false, false): return .missing
+        }
+    }
+
+    /// REQ-MI-4: two-copy rule and the three actions.
+    /// - Copy to Drive: Local only (local stays, becomes Synced).
+    /// - Move to Drive: any file with a present local copy — Local
+    ///   (copy to drive, then delete local) or Synced (delete local
+    ///   only) — ending Remote. Remote/Missing cannot move.
+    /// - Bring Back from Drive: Remote only (drive copy stays,
+    ///   becomes Synced).
+    public var canCopyToDrive: Bool { status == .local }
+    public var canMoveToDrive: Bool { localPresent }
+    public var canBringBack: Bool { status == .remote }
+
+    /// Display type, e.g. "JPG"; "File" when there is no extension.
+    public var typeLabel: String {
+        if type.isEmpty { return "File" }
+        if type.contains(".") { return type } // UTI string
+        return type.uppercased()
+    }
+
+    /// Location text for the row / Location sort: local first, then
+    /// remote, joined when both exist.
+    public var locationText: String {
+        var parts: [String] = []
+        if let local { parts.append("iPhone \(local.displayPath)") }
+        if let remote { parts.append("Drive \(remote.displayPath)") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// REQ-MI-9: filterable location labels, one per copy, e.g.
+    /// "iPhone MyDataPond" / "Drive Photos" (side + root name, not
+    /// the full path, so the checklist stays short).
+    public var locationLabels: [String] {
+        var labels: [String] = []
+        if let local { labels.append("iPhone \(local.rootName)") }
+        if let remote { labels.append("Drive \(remote.rootName)") }
+        return labels
+    }
+
+    public func location(on side: PondManagedSide) -> PondManagedLocation? {
+        side == .local ? local : remote
+    }
+
+    public mutating func setLocation(_ location: PondManagedLocation?, on side: PondManagedSide) {
+        if side == .local { local = location } else { remote = location }
+    }
+}
+
+/// The versioned index file (REQ-MI-1). The same shape is stored in
+/// Application Support on the iPhone and at
+/// `.my-data-pond/index.json` on a managed drive.
+public struct PondManagedIndexFile: Codable, Equatable, Sendable {
+    public static let currentVersion = 1
+    public static let fileName = "index.json"
+
+    public var version: Int
+    public var updatedAt: Date
+    public var entries: [PondManagedEntry]
+
+    public init(version: Int = PondManagedIndexFile.currentVersion, updatedAt: Date, entries: [PondManagedEntry]) {
+        self.version = version
+        self.updatedAt = updatedAt
+        self.entries = entries
+    }
+}
+
+/// One file found by scanning a managed location. The app builds
+/// these; PondCore reconciles them against the index.
+public struct PondScannedFile: Equatable, Sendable {
+    public var side: PondManagedSide
+    public var location: PondManagedLocation
+    public var name: String
+    public var size: Int64
+    public var created: Date?
+    public var modified: Date
+    public var type: String
+    public var sha256: String?
+
+    public init(
+        side: PondManagedSide,
+        location: PondManagedLocation,
+        name: String,
+        size: Int64,
+        created: Date? = nil,
+        modified: Date,
+        type: String,
+        sha256: String? = nil
+    ) {
+        self.side = side
+        self.location = location
+        self.name = name
+        self.size = size
+        self.created = created
+        self.modified = modified
+        self.type = type
+        self.sha256 = sha256
+    }
+}
+
+public enum PondManagedSortField: String, CaseIterable, Sendable {
+    case name
+    case time
+    case type
+    case size
+    case status
+    case location
+
+    public var label: String {
+        switch self {
+        case .name: return "Name"
+        case .time: return "Time"
+        case .type: return "Type"
+        case .size: return "Size"
+        case .status: return "Status"
+        case .location: return "Location"
+        }
+    }
+}
+
+
+/// REQ-MI-9: long-press column filters on the sort bar. Every set
+/// field must match (AND), on top of the keyword search. An empty
+/// filter matches everything.
+public struct PondManagedFilter: Equatable, Sendable {
+    /// Case/diacritic-insensitive substring of the name.
+    public var nameSubstring: String = ""
+    /// Selected `typeLabel` values (e.g. "JPG", "PDF").
+    public var types: Set<String> = []
+    /// Inclusive created-date bounds. A single day is
+    /// start-of-day...end-of-day; either bound may be open.
+    /// Entries with no created date never match an active bound.
+    public var createdFrom: Date?
+    public var createdTo: Date?
+    public var statuses: Set<PondManagedStatus> = []
+    /// Selected `locationLabels`; an entry matches when either
+    /// copy's label is selected.
+    public var locations: Set<String> = []
+    /// Inclusive size bounds in bytes; nil is unbounded.
+    public var minSize: Int64?
+    public var maxSize: Int64?
+
+    public init() {}
+
+    public var isEmpty: Bool {
+        nameSubstring.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && types.isEmpty
+            && createdFrom == nil && createdTo == nil
+            && statuses.isEmpty
+            && locations.isEmpty
+            && minSize == nil && maxSize == nil
+    }
+
+    /// Number of selected values for one sort-bar column (0 = the
+    /// column has no active filter); drives the button indicator.
+    public func activeCount(for field: PondManagedSortField) -> Int {
+        switch field {
+        case .name:
+            return nameSubstring.trimmingCharacters(
+                in: .whitespacesAndNewlines).isEmpty ? 0 : 1
+        case .time:
+            return (createdFrom == nil && createdTo == nil) ? 0 : 1
+        case .type:
+            return types.count
+        case .size:
+            return (minSize == nil && maxSize == nil) ? 0 : 1
+        case .status:
+            return statuses.count
+        case .location:
+            return locations.count
+        }
+    }
+
+    public func matches(_ entry: PondManagedEntry) -> Bool {
+        if !PondSearch.matches(name: entry.name, query: nameSubstring) {
+            return false
+        }
+        if !types.isEmpty && !types.contains(entry.typeLabel) {
+            return false
+        }
+        if createdFrom != nil || createdTo != nil {
+            guard let created = entry.created else { return false }
+            // Normalize a reversed range instead of matching nothing.
+            let lower = min(createdFrom ?? createdTo!, createdTo ?? createdFrom!)
+            let upper = max(createdFrom ?? createdTo!, createdTo ?? createdFrom!)
+            if createdFrom != nil && created < lower { return false }
+            if createdTo != nil && created > upper { return false }
+        }
+        if !statuses.isEmpty && !statuses.contains(entry.status) {
+            return false
+        }
+        if !locations.isEmpty
+            && Set(entry.locationLabels).isDisjoint(with: locations) {
+            return false
+        }
+        if let minSize, entry.size < minSize { return false }
+        if let maxSize, entry.size > maxSize { return false }
+        return true
+    }
+}
+
+public enum PondManagedIndex {
+    /// REQ-MI-3: the main view shows this many filtered files by
+    /// default; Load More adds another page each tap.
+    public static let pageSize = 100
+
+    // MARK: - Encoding (REQ-MI-1)
+
+    public static func encode(_ file: PondManagedIndexFile) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(file)
+    }
+
+    /// Returns nil for unreadable data or an index version this build
+    /// does not understand; callers then rebuild from a scan.
+    public static func decode(_ data: Data) -> PondManagedIndexFile? {
+        let decoder = JSONDecoder()
+        // Accept ISO-8601 with or without fractional seconds:
+        // encoders differ across platforms/Foundation versions, and
+        // the plain .iso8601 strategy rejects fractional seconds.
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            let plain = ISO8601DateFormatter()
+            if let date = plain.date(from: text) { return date }
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = fractional.date(from: text) { return date }
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Not an ISO-8601 date: \(text)"))
+        }
+        guard let file = try? decoder.decode(PondManagedIndexFile.self, from: data),
+              file.version == PondManagedIndexFile.currentVersion
+        else { return nil }
+        return file
+    }
+
+    // MARK: - Matching
+
+    /// Same logical file? Identity first, then content hash, then
+    /// name + size + modified time. FAT/exFAT timestamps have
+    /// 2-second granularity and JSON dates are second-precision, so
+    /// modified times match within 2 seconds.
+    public static func isSameFile(
+        id aID: String, name aName: String, size aSize: Int64,
+        modified aModified: Date, sha256 aHash: String?,
+        otherID bID: String?, name bName: String, size bSize: Int64,
+        modified bModified: Date, sha256 bHash: String?
+    ) -> Bool {
+        if let bID, aID == bID { return true }
+        if let aHash, let bHash, !aHash.isEmpty, aHash == bHash, aSize == bSize {
+            return true
+        }
+        return aName.lowercased() == bName.lowercased()
+            && aSize == bSize
+            && abs(aModified.timeIntervalSince(bModified)) <= 2
+    }
+
+    private static func isSameFile(_ a: PondManagedEntry, _ b: PondManagedEntry) -> Bool {
+        isSameFile(
+            id: a.id, name: a.name, size: a.size, modified: a.modified, sha256: a.sha256,
+            otherID: b.id, name: b.name, size: b.size, modified: b.modified, sha256: b.sha256)
+    }
+
+    // MARK: - Merge (REQ-MI-6)
+
+    /// Merge the local and remote index entry lists into one set.
+    /// Matching entries combine their locations (a present copy beats
+    /// a missing one) and metadata (newer `updatedAt` wins, hash is
+    /// filled from either side).
+    public static func merge(
+        local: [PondManagedEntry],
+        remote: [PondManagedEntry]
+    ) -> [PondManagedEntry] {
+        var result = local
+        for candidate in remote {
+            if let index = result.firstIndex(where: { isSameFile($0, candidate) }) {
+                result[index] = combined(result[index], candidate)
+            } else {
+                result.append(candidate)
+            }
+        }
+        return result
+    }
+
+    private static func combined(_ a: PondManagedEntry, _ b: PondManagedEntry) -> PondManagedEntry {
+        var winner = a.updatedAt >= b.updatedAt ? a : b
+        let loser = a.updatedAt >= b.updatedAt ? b : a
+        winner.local = preferredLocation(a.local, b.local)
+        winner.remote = preferredLocation(a.remote, b.remote)
+        if winner.sha256 == nil { winner.sha256 = loser.sha256 }
+        if winner.created == nil { winner.created = loser.created }
+        winner.indexedAt = min(a.indexedAt, b.indexedAt)
+        winner.updatedAt = max(a.updatedAt, b.updatedAt)
+        return winner
+    }
+
+    private static func preferredLocation(
+        _ a: PondManagedLocation?,
+        _ b: PondManagedLocation?
+    ) -> PondManagedLocation? {
+        switch (a, b) {
+        case (nil, let other), (let other, nil):
+            return other
+        case (let x?, let y?):
+            if x.present != y.present { return x.present ? x : y }
+            return x
+        }
+    }
+
+    // MARK: - Reconcile with a scan (REQ-MI-6)
+
+    /// Fold a fresh scan into the index.
+    ///
+    /// - `scannedLocal` / `scannedRemote`: files found on each side.
+    ///   Pass `remoteScanned: false` when no managed drive is
+    ///   connected, so remote copies keep their last known state
+    ///   instead of being marked Missing.
+    /// - `activeSourceIDs`: picked sources still configured. Locations
+    ///   belonging to a removed source are dropped (stop managing);
+    ///   entries left with no location at all are dropped. Managed
+    ///   folder locations are always active.
+    /// - `disabledSourceIDs`: picked sources whose Settings toggle
+    ///   is off (REQ-MI-11). Their locations are dropped exactly
+    ///   like a removed source's — only-that-side entries disappear,
+    ///   Synced entries become one-sided, nothing is marked Missing
+    ///   and no file is deleted — but the source itself stays
+    ///   configured, so turning it back on rescans and re-attaches.
+    /// - `photosManaged`: the Settings "Manage Photos" toggle
+    ///   (REQ-MI-10). False drops every Photos location (Photos-only
+    ///   entries disappear, Synced entries become Remote; no photo
+    ///   is deleted). `photosScanned` is false when the toggle is
+    ///   on but Photos access is not granted, so last known Photos
+    ///   state is kept instead of being marked Missing.
+    ///
+    /// A scanned file first matches the entry occupying its exact
+    /// slot, then an entry with no copy on that side that is the same
+    /// file (identity/hash/name+size+time) — that is how a copy made
+    /// outside the app becomes Synced — otherwise it is a new entry.
+    /// Indexed copies on a scanned side that were not found are
+    /// marked not present, never silently dropped.
+    public static func reconcile(
+        entries: [PondManagedEntry],
+        scannedLocal: [PondScannedFile],
+        scannedRemote: [PondScannedFile],
+        remoteScanned: Bool,
+        activeSourceIDs: Set<String>,
+        disabledSourceIDs: Set<String> = [],
+        photosManaged: Bool = true,
+        photosScanned: Bool = true,
+        now: Date
+    ) -> [PondManagedEntry] {
+        var result = entries.compactMap { entry -> PondManagedEntry? in
+            var entry = entry
+            if let local = entry.local,
+               !isActive(local, activeSourceIDs: activeSourceIDs,
+                         disabledSourceIDs: disabledSourceIDs,
+                         photosManaged: photosManaged) {
+                entry.local = nil
+            }
+            if let remote = entry.remote,
+               !isActive(remote, activeSourceIDs: activeSourceIDs,
+                         disabledSourceIDs: disabledSourceIDs,
+                         photosManaged: photosManaged) {
+                entry.remote = nil
+            }
+            return (entry.local == nil && entry.remote == nil) ? nil : entry
+        }
+
+        var foundSlots: [PondManagedSide: Set<String>] = [.local: [], .remote: []]
+        for scanned in scannedLocal + scannedRemote {
+            foundSlots[scanned.side, default: []].insert(scanned.location.slotKey)
+            apply(scanned, to: &result, now: now)
+        }
+
+        // Mark indexed copies that the scan did not find.
+        for index in result.indices {
+            for side in [PondManagedSide.local, .remote] {
+                if side == .remote && !remoteScanned { continue }
+                // Photos not scanned (access not granted): keep
+                // last known state, do not mark Missing.
+                if !photosScanned,
+                   result[index].location(on: side)?.kind == .photos { continue }
+                guard var location = result[index].location(on: side),
+                      location.present,
+                      !(foundSlots[side]?.contains(location.slotKey) ?? false)
+                else { continue }
+                location.present = false
+                result[index].setLocation(location, on: side)
+                result[index].updatedAt = now
+            }
+        }
+        return result
+    }
+
+    private static func isActive(
+        _ location: PondManagedLocation,
+        activeSourceIDs: Set<String>,
+        disabledSourceIDs: Set<String>,
+        photosManaged: Bool
+    ) -> Bool {
+        // REQ-MI-10: a Photos location's sourceID is the asset's
+        // local identifier, not a picked source; the toggle alone
+        // decides whether it stays managed.
+        if location.kind == .photos { return photosManaged }
+        guard let sourceID = location.sourceID else { return true }
+        // REQ-MI-11: a toggled-off source drops its locations even
+        // though it is still configured (still in activeSourceIDs).
+        if disabledSourceIDs.contains(sourceID) { return false }
+        return activeSourceIDs.contains(sourceID)
+    }
+
+    /// REQ-MI-11: how many index entries a picked source accounts
+    /// for (either copy's `sourceID` matches), for the Settings
+    /// row. A disabled source's locations are dropped on refresh,
+    /// so its count reads 0 while off.
+    public static func sourceFileCount(
+        _ entries: [PondManagedEntry],
+        sourceID: String
+    ) -> Int {
+        entries.filter {
+            $0.local?.sourceID == sourceID || $0.remote?.sourceID == sourceID
+        }.count
+    }
+
+    private static func apply(
+        _ scanned: PondScannedFile,
+        to result: inout [PondManagedEntry],
+        now: Date
+    ) {
+        // 1. Exact slot match: same side, same location.
+        var matchIndex = result.firstIndex {
+            $0.location(on: scanned.side)?.slotKey == scanned.location.slotKey
+        }
+        // 2. Same file with no copy on this side yet.
+        if matchIndex == nil {
+            matchIndex = result.firstIndex { entry in
+                guard entry.location(on: scanned.side) == nil else { return false }
+                return isSameFile(
+                    id: entry.id, name: entry.name, size: entry.size,
+                    modified: entry.modified, sha256: entry.sha256,
+                    otherID: nil, name: scanned.name, size: scanned.size,
+                    modified: scanned.modified, sha256: scanned.sha256)
+            }
+        }
+        if let matchIndex {
+            var entry = result[matchIndex]
+            var location = scanned.location
+            location.present = true
+            entry.setLocation(location, on: scanned.side)
+            entry.size = scanned.size
+            entry.modified = scanned.modified
+            entry.type = scanned.type
+            if entry.created == nil { entry.created = scanned.created }
+            if let hash = scanned.sha256 { entry.sha256 = hash }
+            entry.updatedAt = now
+            result[matchIndex] = entry
+        } else {
+            var entry = PondManagedEntry(
+                name: scanned.name,
+                size: scanned.size,
+                created: scanned.created,
+                modified: scanned.modified,
+                type: scanned.type,
+                sha256: scanned.sha256,
+                indexedAt: now,
+                updatedAt: now)
+            var location = scanned.location
+            location.present = true
+            entry.setLocation(location, on: scanned.side)
+            result.append(entry)
+        }
+    }
+
+    // MARK: - Filter, sort, paging (REQ-MI-3)
+
+    /// Keyword filter over name and location, case/diacritic
+    /// insensitive. Empty query matches everything.
+    public static func filter(_ entries: [PondManagedEntry], query: String) -> [PondManagedEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return entries }
+        return entries.filter {
+            PondSearch.matches(name: $0.name, query: trimmed)
+                || PondSearch.matches(name: $0.locationText, query: trimmed)
+        }
+    }
+
+    /// REQ-MI-9: apply the long-press column filters (AND).
+    public static func apply(
+        _ filter: PondManagedFilter,
+        to entries: [PondManagedEntry]
+    ) -> [PondManagedEntry] {
+        if filter.isEmpty { return entries }
+        return entries.filter { filter.matches($0) }
+    }
+
+    /// REQ-MI-9: distinct type labels present, with counts, for the
+    /// Type filter checklist. Sorted by label.
+    public static func distinctTypes(
+        _ entries: [PondManagedEntry]
+    ) -> [(label: String, count: Int)] {
+        distinctCounts(entries.map(\.typeLabel))
+    }
+
+    /// REQ-MI-9: distinct location labels present, with counts (an
+    /// entry with two copies counts once under each label), for the
+    /// Location filter checklist. Sorted by label.
+    public static func distinctLocations(
+        _ entries: [PondManagedEntry]
+    ) -> [(label: String, count: Int)] {
+        distinctCounts(entries.flatMap(\.locationLabels))
+    }
+
+    private static func distinctCounts(
+        _ labels: [String]
+    ) -> [(label: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for label in labels { counts[label, default: 0] += 1 }
+        return counts
+            .map { (label: $0.key, count: $0.value) }
+            .sorted {
+                PondSort.compareNames($0.label, $1.label) == .orderedAscending
+            }
+    }
+
+    public static func sorted(
+        _ entries: [PondManagedEntry],
+        by field: PondManagedSortField,
+        ascending: Bool
+    ) -> [PondManagedEntry] {
+        entries.sorted { a, b in
+            let primary: ComparisonResult
+            switch field {
+            case .name:
+                primary = PondSort.compareNames(a.name, b.name)
+            case .time:
+                primary = PondSort.compare(a.modified, b.modified)
+            case .type:
+                primary = PondSort.compareNames(a.typeLabel, b.typeLabel)
+            case .size:
+                primary = PondSort.compare(a.size, b.size)
+            case .status:
+                primary = PondSort.compare(a.status.rank, b.status.rank)
+            case .location:
+                primary = PondSort.compareNames(a.locationText, b.locationText)
+            }
+            if primary != .orderedSame {
+                return ascending ? primary == .orderedAscending : primary == .orderedDescending
+            }
+            return PondSort.compareNames(a.name, b.name) == .orderedAscending
+        }
+    }
+
+    /// One page of the filtered+sorted list. `limit` starts at
+    /// `pageSize` and grows by `pageSize` per Load More tap.
+    public struct Page: Equatable {
+        public var visible: [PondManagedEntry]
+        public var total: Int
+        public var hasMore: Bool { visible.count < total }
+    }
+
+    public static func page(_ entries: [PondManagedEntry], limit: Int) -> Page {
+        Page(visible: Array(entries.prefix(max(0, limit))), total: entries.count)
+    }
+
+    public static func nextLimit(current: Int, total: Int) -> Int {
+        min(current + pageSize, max(total, pageSize))
+    }
+
+    // MARK: - Multi-selection (REQ-MI-8)
+
+    /// Entries in the selection a batch Copy to Drive may act on:
+    /// only Local files. Synced/Remote/Missing are skipped (and
+    /// reported by the caller).
+    public static func copyToDriveEligible(
+        _ entries: [PondManagedEntry],
+        selectedIDs: Set<String>
+    ) -> [PondManagedEntry] {
+        entries.filter { selectedIDs.contains($0.id) && $0.canCopyToDrive }
+    }
+
+    /// Batch Move to Drive: Local and Synced files (present local
+    /// copy). Remote/Missing selections are skipped.
+    public static func moveToDriveEligible(
+        _ entries: [PondManagedEntry],
+        selectedIDs: Set<String>
+    ) -> [PondManagedEntry] {
+        entries.filter { selectedIDs.contains($0.id) && $0.canMoveToDrive }
+    }
+
+    /// Batch Bring Back from Drive: only Remote files.
+    public static func bringBackEligible(
+        _ entries: [PondManagedEntry],
+        selectedIDs: Set<String>
+    ) -> [PondManagedEntry] {
+        entries.filter { selectedIDs.contains($0.id) && $0.canBringBack }
+    }
+}

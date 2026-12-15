@@ -126,6 +126,17 @@ final class PondCoreTests: XCTestCase {
         XCTAssertNil(PondMedia.kind(forFileName: "Photos"))
     }
 
+    // REQ-MI-12: row-thumbnail eligibility — media plus PDF.
+    func testREQ_MI_12_thumbnailEligibility() {
+        XCTAssertTrue(PondMedia.hasThumbnail(forFileName: "IMG_0001.HEIC"))
+        XCTAssertTrue(PondMedia.hasThumbnail(forFileName: "clip.mov"))
+        XCTAssertTrue(PondMedia.hasThumbnail(forFileName: "report.PDF"))
+        XCTAssertFalse(PondMedia.hasThumbnail(forFileName: "notes.txt"))
+        XCTAssertFalse(PondMedia.hasThumbnail(forFileName: "archive.zip"))
+        XCTAssertFalse(PondMedia.hasThumbnail(forFileName: "README"))
+        XCTAssertFalse(PondMedia.hasThumbnail(forFileName: ".hidden"))
+    }
+
     // REQ-DR-5/7: managed folder name, case-insensitive for FAT/exFAT.
     func testREQ_DR_5_managedFolderName() {
         XCTAssertTrue(PondManagedDrive.isManagedFolderName(".my-data-pond"))
