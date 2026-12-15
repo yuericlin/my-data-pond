@@ -919,7 +919,8 @@ private struct ManagedThumbnailView: View {
 /// REQ-MI-12: in-memory row-thumbnail cache (NSCache evicts under
 /// memory pressure). Keyed by ManagedThumbnailView.cacheKey.
 private enum ManagedThumbnailCache {
-    static let shared: NSCache<NSString, UIImage> = {
+    // NSCache is documented thread-safe but not Sendable.
+    nonisolated(unsafe) static let shared: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 300
         return cache
