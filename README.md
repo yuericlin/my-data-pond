@@ -1,0 +1,78 @@
+# MyDataPond
+
+A minimal iPhone/iPad app to manage the files on a USB-C thumb drive:
+browse, search, preview, rename, move, delete, and copy files between the
+drive and your iPhone. No account, no cloud, no tracking — your files stay
+on your drive and your device.
+
+## How connecting works
+
+iOS mounts the drive itself; no app can mount, format, or eject it.
+MyDataPond works like this:
+
+1. Plug a USB-C thumb drive into your iPhone (iPhone 15 or later; older
+   models need Apple's Lightning-to-USB adapter).
+2. Open MyDataPond and tap **Connect Drive**.
+3. In the system picker, select **the drive itself** (its root folder).
+   That one grant gives MyDataPond access to the whole drive.
+4. MyDataPond remembers the drive, so next time you plug it in, it
+   reconnects on its own.
+
+Drive requirements: a single data partition formatted **FAT, FAT32, exFAT,
+or APFS** (exFAT is the best choice for sharing with Windows and Mac).
+NTFS drives do not mount on iPhone.
+
+## Features
+
+- Browse the whole drive, with capacity and free-space display
+- Recursive search within a folder, sort by name/date/size (folders first)
+- Quick Look preview for documents, photos, video, and more
+- Rename, move, delete (with confirmation), create folders
+- Copy files between the drive and the app's On My iPhone folder, which
+  also appears in the Files app; copies never overwrite — a colliding
+  name becomes "name 2.ext"
+- Import files/folders from the iPhone into the current drive folder
+- Share files through the system share sheet
+- Graceful handling when the drive is unplugged
+
+## Build from source
+
+Requires Xcode 16+ and iOS 17+.
+
+```sh
+git clone https://github.com/yuericlin/my-data-pond.git
+cd my-data-pond
+open MyDataPond.xcodeproj
+```
+
+Select the MyDataPond scheme and your device, then Run. With a free Apple
+ID, enable Developer Mode on the iPhone (Settings → Privacy & Security →
+Developer Mode) and trust the developer profile after the first install.
+
+Project notes:
+
+- `MyDataPond.xcodeproj/project.pbxproj` is **generated** by
+  `tools/gen_pbxproj.py` — edit the generator, not the pbxproj, then run
+  `python3 tools/gen_pbxproj.py`.
+- Pure logic (sorting, search matching, unique naming, formatting) lives
+  in the zero-dependency local Swift package `PondCore`, with tests:
+  `swift test --package-path PondCore`.
+- Requirements with REQ-IDs: [docs/requirements.md](docs/requirements.md).
+
+## CI
+
+GitHub Actions runs the PondCore tests on Linux and builds an unsigned
+`.ipa` on macOS (tags `v*` also publish a Release). The workflow file is
+kept at [docs/build-workflow.yml](docs/build-workflow.yml) because it must
+be added through the GitHub web UI; copy its contents to
+`.github/workflows/build.yml` to enable it.
+
+## Privacy
+
+MyDataPond collects no data. It has no network code, no analytics, and no
+accounts. The only thing it stores is a bookmark to the drive you
+selected, kept on your device so it can reconnect.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
