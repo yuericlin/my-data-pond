@@ -104,6 +104,15 @@ final class PondCoreTests: XCTestCase {
         XCTAssertEqual(PondFormat.byteSize(64_000_000_000), "64 GB")
     }
 
+    // REQ-DR-3 regression: important-usage reading is 0 on external
+    // FAT/exFAT drives; a later positive reading must win.
+    func testREQ_DR_3_freeCapacityCandidates() {
+        XCTAssertEqual(PondFormat.freeCapacity(candidates: [3_000_000_000, 0]), 3_000_000_000)
+        XCTAssertEqual(PondFormat.freeCapacity(candidates: [0, nil, 3_000_000_000]), 3_000_000_000)
+        XCTAssertEqual(PondFormat.freeCapacity(candidates: [0, nil]), 0)
+        XCTAssertEqual(PondFormat.freeCapacity(candidates: []), 0)
+    }
+
     // REQ-DR-3: capacity fraction clamping.
     func testREQ_DR_3_capacityFraction() {
         XCTAssertEqual(PondFormat.capacityFraction(used: 50, total: 100), 0.5, accuracy: 0.0001)

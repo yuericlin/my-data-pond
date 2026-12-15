@@ -1,4 +1,5 @@
 import Foundation
+import PondCore
 
 /// Owns the connection to the user's USB drive.
 ///
@@ -154,12 +155,25 @@ final class DriveStore: ObservableObject {
 
     private func makeInfo(root: URL, name: String) -> DriveInfo {
         let values = try? root.resourceValues(forKeys: [
+            .volumeNameKey,
             .volumeTotalCapacityKey,
+            .volumeAvailableCapacityKey,
             .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityForOpportunisticUsageKey,
         ])
         let total = Int64(values?.volumeTotalCapacity ?? 0)
-        let free = values?.volumeAvailableCapacityForImportantUsage ?? 0
-        return DriveInfo(root: root, name: name, totalCapacity: total, freeCapacity: free)
+        // Important/opportunistic-usage readings are 0 on external
+        // FAT/exFAT volumes; plain available capacity is the reliable one.
+        let fsFree = (try? FileManager.default
+            .attributesOfFileSystem(forPath: root.path))?[.systemFreeSize] as? NSNumber
+        let free = PondFormat.freeCapacity(candidates: [
+            values?.volumeAvailableCapacity.map(Int64.init),
+            values?.volumeAvailableCapacityForImportantUsage,
+            values?.volumeAvailableCapacityForOpportunisticUsage,
+            fsFree?.int64Value,
+        ])
+        let displayName = values?.volumeName ?? name
+        return DriveInfo(root: root, name: displayName, totalCapacity: total, freeCapacity: free)
     }
 }
 

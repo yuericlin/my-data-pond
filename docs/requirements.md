@@ -27,8 +27,11 @@ iPhone and iPad (iOS 17+).
   and when the app becomes active, without asking again. A stale bookmark
   is refreshed when possible.
 - **REQ-DR-3** Capacity: home shows the drive name, a capacity bar, and
-  free-of-total space from `volumeTotalCapacityKey` /
-  `volumeAvailableCapacityForImportantUsageKey`. (Formatting/fraction
+  free-of-total space from `volumeTotalCapacityKey` and the first
+  positive of `volumeAvailableCapacityKey`, important/opportunistic-usage
+  readings, and filesystem free size (important-usage reads 0 on external
+  FAT/exFAT volumes). Drive name from `volumeNameKey` when present.
+  (Formatting/fraction
   logic is unit-tested in PondCore.)
 - **REQ-DR-4** Removal: if the drive disappears, the app shows an
   "unavailable" state with Select Drive Again / Forget This Drive instead
