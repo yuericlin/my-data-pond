@@ -1,12 +1,14 @@
 import SwiftUI
 import PondCore
 
-/// Folder picker for Move (REQ-OP-3): browse folders under the same root,
-/// excluding the item being moved and everything inside it.
+/// Folder picker for Move (REQ-OP-3) and for choosing a copy destination
+/// on the drive (REQ-PH-3): browse folders under a root, excluding the
+/// item being moved and everything inside it when there is one.
 struct MovePickerView: View {
     var root: URL
     var rootTitle: String
-    var item: BrowserItem
+    var item: BrowserItem?
+    var confirmTitle: String
     var onMove: (URL) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -14,10 +16,17 @@ struct MovePickerView: View {
     @State private var folders: [BrowserItem] = []
     @State private var path: [URL] = []
 
-    init(root: URL, rootTitle: String, item: BrowserItem, onMove: @escaping (URL) -> Void) {
+    init(
+        root: URL,
+        rootTitle: String,
+        item: BrowserItem? = nil,
+        confirmTitle: String = "Move Here",
+        onMove: @escaping (URL) -> Void
+    ) {
         self.root = root
         self.rootTitle = rootTitle
         self.item = item
+        self.confirmTitle = confirmTitle
         self.onMove = onMove
         _currentFolder = State(initialValue: root)
     }
@@ -27,7 +36,8 @@ struct MovePickerView: View {
     }
 
     private var isCurrentParent: Bool {
-        item.url.deletingLastPathComponent().path == currentFolder.path
+        guard let item else { return false }
+        return item.url.deletingLastPathComponent().path == currentFolder.path
     }
 
     var body: some View {
@@ -72,7 +82,7 @@ struct MovePickerView: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Move Here") {
+                    Button(confirmTitle) {
                         onMove(currentFolder)
                         dismiss()
                     }
@@ -85,7 +95,7 @@ struct MovePickerView: View {
 
     @MainActor private func load() {
         let folder = currentFolder
-        let excluded = item.isDirectory ? item.url : nil
+        let excluded = (item?.isDirectory ?? false) ? item?.url : nil
         Task {
             let found = await Task.detached(priority: .userInitiated) {
                 FileOperations.subfolders(of: folder, excluding: excluded)

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import PondCore
 
 enum BrowserKind {
@@ -33,6 +34,7 @@ struct FolderBrowserView: View {
     @State private var deleteTarget: BrowserItem?
     @State private var moveTarget: BrowserItem?
     @State private var previewItem: BrowserItem?
+    @State private var infoMessage: String?
     @State private var showNewFolder = false
     @State private var newFolderName = ""
     @State private var showImporter = false
@@ -134,6 +136,11 @@ struct FolderBrowserView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .alert("Photos", isPresented: infoBinding) {
+            Button("OK", role: .cancel) { infoMessage = nil }
+        } message: {
+            Text(infoMessage ?? "")
+        }
     }
 
     // MARK: - Rows and menus
@@ -192,6 +199,13 @@ struct FolderBrowserView: View {
             ShareLink(item: item.url) {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
+            if let kind = mediaKind(for: item) {
+                Button {
+                    saveToPhotos(item, kind: kind)
+                } label: {
+                    Label("Save to Photos", systemImage: "photo.badge.plus")
+                }
+            }
         }
         Button {
             startRename(item)
@@ -207,7 +221,7 @@ struct FolderBrowserView: View {
             Button {
                 copyToLocal(item)
             } label: {
-                Label("Copy to iPhone", systemImage: "iphone")
+                Label("Copy to MyDataPond", systemImage: "iphone")
             }
         } else {
             Button {
@@ -314,6 +328,13 @@ struct FolderBrowserView: View {
         Binding(
             get: { deleteTarget != nil },
             set: { if !$0 { deleteTarget = nil } }
+        )
+    }
+
+    private var infoBinding: Binding<Bool> {
+        Binding(
+            get: { infoMessage != nil },
+            set: { if !$0 { infoMessage = nil } }
         )
     }
 
@@ -438,6 +459,39 @@ struct FolderBrowserView: View {
         }
         perform {
             try FileOperations.copy(source: item.url, isDirectory: item.isDirectory, toFolder: destination)
+        }
+    }
+
+    /// REQ-PH-5: Save to Photos is offered only for image/movie files
+    /// (UTType conformance, mirrored by the PondCore table).
+    private func mediaKind(for item: BrowserItem) -> PondMediaKind? {
+        guard !item.isDirectory,
+              let kind = PondMedia.kind(forFileName: item.name),
+              let type = UTType(filenameExtension: item.url.pathExtension) else {
+            return nil
+        }
+        switch kind {
+        case .image:
+            return type.conforms(to: .image) ? .image : nil
+        case .video:
+            return type.conforms(to: .movie) ? .video : nil
+        }
+    }
+
+    /// REQ-PH-4: add this file to the Photos library.
+    @MainActor private func saveToPhotos(_ item: BrowserItem, kind: PondMediaKind) {
+        isBusy = true
+        Task {
+            do {
+                try await PhotosService.saveToPhotos(
+                    fileURL: item.url,
+                    isVideo: kind == .video
+                )
+                infoMessage = "Saved “\(item.name)” to Photos."
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isBusy = false
         }
     }
 

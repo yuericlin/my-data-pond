@@ -27,6 +27,10 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>MyDataPond adds photos and videos you choose from your drive to your Photos library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>MyDataPond reads your Photos library so you can copy photos and videos to your USB drive.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

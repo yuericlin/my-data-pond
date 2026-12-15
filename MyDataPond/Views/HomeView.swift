@@ -1,8 +1,9 @@
 import SwiftUI
 import PondCore
 
-/// Home screen: drive card / connect empty state, plus the on-iPhone
-/// folder (REQ-DR-3, REQ-UI-1).
+/// Home screen: drive card / connect empty state, plus the remembered
+/// iPhone locations, Photos and the MyDataPond folder
+/// (REQ-DR-3, REQ-PH-1, REQ-UI-1).
 struct HomeView: View {
     @EnvironmentObject private var driveStore: DriveStore
     @Environment(\.scenePhase) private var scenePhase
@@ -17,17 +18,31 @@ struct HomeView: View {
                 }
                 Section("iPhone") {
                     NavigationLink {
+                        PhotosView()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Photos")
+                                Text("Copy photos and videos to your drive.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "photo.on.rectangle")
+                        }
+                    }
+                    NavigationLink {
                         FolderBrowserView(
                             folder: driveStore.localRoot,
                             root: driveStore.localRoot,
-                            rootTitle: "On My iPhone",
-                            title: "On My iPhone",
+                            rootTitle: "MyDataPond",
+                            title: "MyDataPond",
                             kind: .local
                         )
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("On My iPhone")
+                                Text("MyDataPond")
                                 Text("Files copied here also appear in the Files app.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)

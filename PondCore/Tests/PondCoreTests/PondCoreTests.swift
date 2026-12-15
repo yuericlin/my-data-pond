@@ -113,6 +113,19 @@ final class PondCoreTests: XCTestCase {
         XCTAssertEqual(PondFormat.freeCapacity(candidates: []), 0)
     }
 
+    // REQ-PH-5: media classification for Save to Photos.
+    func testREQ_PH_5_mediaKind() {
+        XCTAssertEqual(PondMedia.kind(forFileName: "IMG_0001.HEIC"), .image)
+        XCTAssertEqual(PondMedia.kind(forFileName: "photo.jpg"), .image)
+        XCTAssertEqual(PondMedia.kind(forFileName: "clip.MOV"), .video)
+        XCTAssertEqual(PondMedia.kind(forFileName: "movie.mp4"), .video)
+        XCTAssertNil(PondMedia.kind(forFileName: "notes.txt"))
+        XCTAssertNil(PondMedia.kind(forFileName: "archive.zip"))
+        XCTAssertNil(PondMedia.kind(forFileName: "README"))
+        XCTAssertNil(PondMedia.kind(forFileName: ".hidden"))
+        XCTAssertNil(PondMedia.kind(forFileName: "Photos"))
+    }
+
     // REQ-DR-3: capacity fraction clamping.
     func testREQ_DR_3_capacityFraction() {
         XCTAssertEqual(PondFormat.capacityFraction(used: 50, total: 100), 0.5, accuracy: 0.0001)

@@ -66,22 +66,51 @@ iPhone and iPad (iOS 17+).
 
 ## REQ-CP — Copy and import
 
-- **REQ-CP-1** Copy to iPhone (drive → app folder) and Copy to Drive
-  (app folder → drive root, disabled with no drive connected).
+- **REQ-CP-1** Copy to MyDataPond (drive → app folder) and Copy to
+  Drive (app folder → drive root, disabled with no drive connected).
 - **REQ-CP-2** Copies never overwrite: on collision the destination gets
   a unique name ("name 2.ext"). (Unit-tested.)
 - **REQ-CP-3** Import from iPhone: document picker, multiple selection,
   files or folders, copied into the current folder with unique names;
   security-scoped access held per picked URL only for the copy.
 - **REQ-CP-4** Share: files can be shared via the system share sheet.
-- **REQ-CP-5** The on-iPhone folder (Documents/MyDataPond) is shared with
-  the Files app (`UIFileSharingEnabled`,
-  `LSSupportsOpeningDocumentsInPlace`).
+- **REQ-CP-5** The MyDataPond folder (Documents/MyDataPond, shown in
+  Files under On My iPhone) is shared with the Files app
+  (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`).
+
+## REQ-PH — Photos
+
+Photos is not a folder, so there is no bookmark: iOS remembers the
+authorization answer and the library is read through PhotoKit.
+
+- **REQ-PH-1** Remembered access: first opening Photos requests
+  read/write authorization once. Full and limited access browse
+  normally (limited shows a banner explaining only selected photos are
+  visible, with Settings guidance); denied/restricted shows a plain
+  explanation and an Open Settings button. Returning from Settings
+  re-checks the status.
+- **REQ-PH-2** Browse: Recents plus user albums (title and count),
+  newest first, thumbnail grid with selection checkmarks and video
+  durations; multi-select with a selected count and Clear.
+- **REQ-PH-3** Copy out: selected photos/videos copy as their original
+  files (HEIC/MOV etc., Live Photos include the paired video; iCloud
+  originals may download) to a folder picked on the connected drive
+  (disabled with an explanation when no drive is connected) or to the
+  MyDataPond folder. Original filenames, unique-named on collision
+  (REQ-CP-2); partial failures report how many copied.
+- **REQ-PH-4** Save to Photos: image/video files in the drive or
+  MyDataPond folder offer Save to Photos in the context menu, adding
+  the file to the Photos library (add-only authorization requested if
+  undecided; denial explains where to allow it).
+- **REQ-PH-5** Save to Photos is offered only when the file's UTType
+  conforms to image/movie; the extension table behind it is
+  unit-tested in PondCore.
 
 ## REQ-UI — Interface
 
 - **REQ-UI-1** Home: drive card or connect empty state explaining the
-  plug-in → Connect → select-root flow, plus the On My iPhone entry.
+  plug-in → Connect → select-root flow, plus the iPhone section with
+  Photos and MyDataPond entries.
 - **REQ-UI-2** No hard-coded font sizes: semantic text styles /
   `@ScaledMetric` only, so Dynamic Type works.
 - **REQ-UI-3** Universal app: iPhone portrait, iPad all orientations.

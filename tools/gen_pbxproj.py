@@ -35,9 +35,11 @@ sources = [
     "MyDataPond/MyDataPondApp.swift",
     "MyDataPond/Services/DriveStore.swift",
     "MyDataPond/Services/FileOperations.swift",
+    "MyDataPond/Services/PhotosService.swift",
     "MyDataPond/Views/HomeView.swift",
     "MyDataPond/Views/FolderBrowserView.swift",
     "MyDataPond/Views/MovePickerView.swift",
+    "MyDataPond/Views/PhotosView.swift",
     "MyDataPond/Views/Pickers.swift",
 ]
 resources = [
