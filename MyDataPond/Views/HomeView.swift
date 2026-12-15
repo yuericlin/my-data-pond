@@ -53,7 +53,7 @@ struct HomeView: View {
                     }
                 }
             }
-            .navigationTitle("MyDataPond")
+            .navigationTitle("My Data Pond")
             .sheet(isPresented: $showFolderPicker) {
                 FolderPicker { url in
                     do {
