@@ -73,7 +73,7 @@ struct ManagedSettingsView: View {
                         }
                         addButtons(side: .remote)
                     } else {
-                        Label("\(info.name) is not managed yet. Manage it from Home first.",
+                        Label("\(info.name) is not managed yet. Manage it from the drive menu first.",
                               systemImage: "externaldrive")
                             .foregroundStyle(.secondary)
                     }

@@ -37,7 +37,6 @@ sources = [
     "MyDataPond/Services/ManagedIndexStore.swift",
     "MyDataPond/Services/FileOperations.swift",
     "MyDataPond/Services/PhotosService.swift",
-    "MyDataPond/Views/HomeView.swift",
     "MyDataPond/Views/ManagedFilesView.swift",
     "MyDataPond/Views/ManagedSettingsView.swift",
     "MyDataPond/Views/FolderBrowserView.swift",

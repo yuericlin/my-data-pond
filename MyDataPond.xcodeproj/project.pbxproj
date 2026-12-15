@@ -10,7 +10,6 @@
 		1D2923970CD85A1EAF31C7F2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 404B4C54E8D858EAAF02626B /* Assets.xcassets */; };
 		26219D513B7C57B9AB97003C /* PhotosService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEEFED6ABBCC5DC5A8175715 /* PhotosService.swift */; };
 		39A77593665254FBA5DB3379 /* PondCore in Frameworks */ = {isa = PBXBuildFile; productRef = 36B3CB5540715BB69C360381 /* PondCore */; };
-		5B589F2C13425F99B1516A20 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A603E137B845BC5A920462D /* HomeView.swift */; };
 		61F25B5363085779A90C42CC /* ManagedIndexStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 958E25F32A5B5184A8B74E1F /* ManagedIndexStore.swift */; };
 		766C1EBC18C1582E93A77EE9 /* DriveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE81E6D16D0351C0B0ED86AB /* DriveStore.swift */; };
 		7EDFF6E6366155CEB12D5380 /* FileOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A15F271733598283679F77 /* FileOperations.swift */; };
@@ -25,7 +24,6 @@
 
 /* Begin PBXFileReference section */
 		05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedSettingsView.swift; sourceTree = "<group>"; };
-		0A603E137B845BC5A920462D /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		22A15F271733598283679F77 /* FileOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileOperations.swift; sourceTree = "<group>"; };
 		2384AB2DA7AD5599B98BD687 /* PhotosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosView.swift; sourceTree = "<group>"; };
 		28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderBrowserView.swift; sourceTree = "<group>"; };
@@ -56,7 +54,6 @@
 		1F0080B8C1F45D96BDD2149D /* Views */ = {
 			isa = PBXGroup;
 			children = (
-				0A603E137B845BC5A920462D /* HomeView.swift */,
 				05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */,
 				BD188323291F550398BC4673 /* ManagedFilesView.swift */,
 				28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */,
@@ -181,7 +178,6 @@
 				61F25B5363085779A90C42CC /* ManagedIndexStore.swift in Sources */,
 				7EDFF6E6366155CEB12D5380 /* FileOperations.swift in Sources */,
 				26219D513B7C57B9AB97003C /* PhotosService.swift in Sources */,
-				5B589F2C13425F99B1516A20 /* HomeView.swift in Sources */,
 				E281C6D76CEC573A847BA643 /* FolderBrowserView.swift in Sources */,
 				B8F04C5B0A235623BB585563 /* MovePickerView.swift in Sources */,
 				DC6E428E352A57F8B97CC940 /* PhotosView.swift in Sources */,

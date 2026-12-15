@@ -4,13 +4,15 @@ import QuickLookThumbnailing
 import UIKit
 import PondCore
 
-/// Managed Files main view (REQ-MI-3, REQ-MI-8, REQ-MI-9): keyword
+/// Managed Files root view (REQ-UI-1, REQ-MI-3, REQ-MI-8,
+/// REQ-MI-9): keyword
 /// search, horizontal sort bar (tap sorts, long-press filters the
 /// column), top 100 with Load More, status pills, and
 /// multi-selection with batch Copy to Drive / Move to Drive /
 /// Bring Back from Drive.
 struct ManagedFilesView: View {
     @EnvironmentObject private var store: ManagedIndexStore
+    @EnvironmentObject private var driveStore: DriveStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -19,15 +21,33 @@ struct ManagedFilesView: View {
     @State private var sortAscending = true
     @State private var limit = PondManagedIndex.pageSize
     @State private var selectedIDs: Set<String> = []
-    @State private var previewURL: URL?
     @State private var previewAccessing: URL?
+    /// One sheet at a time (filter / drive picker / preview):
+    /// stacked .sheet modifiers on one view are unreliable.
+    @State private var activeSheet: ActiveSheet?
     /// Selection awaiting Move to Drive confirmation (REQ-MI-4:
     /// moving removes the iPhone copies, so it always confirms).
     @State private var pendingMoveIDs: Set<String>?
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
-    @State private var filterField: PondManagedSortField?
+    /// Drive connect flow, moved from the old Home view
+    /// (REQ-UI-1): folder picker sheet + connect error alert.
+    @State private var connectErrorMessage: String?
+
+    private enum ActiveSheet: Identifiable {
+        case filter(PondManagedSortField)
+        case folderPicker
+        case preview(URL)
+
+        var id: String {
+            switch self {
+            case .filter(let field): return "filter-\(field.rawValue)"
+            case .folderPicker: return "folderPicker"
+            case .preview(let url): return "preview-\(url.path)"
+            }
+        }
+    }
 
     private var filtered: [PondManagedEntry] {
         PondManagedIndex.sorted(
@@ -72,6 +92,9 @@ struct ManagedFilesView: View {
         .navigationTitle("Managed Files")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                driveMenu
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink {
                     ManagedSettingsView()
@@ -101,6 +124,7 @@ struct ManagedFilesView: View {
         .onAppear { store.refreshIfNeeded() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                driveStore.recheck()
                 Task { await store.refresh() }
             }
         }
@@ -110,31 +134,38 @@ struct ManagedFilesView: View {
         .onChange(of: columnFilter) { _, _ in
             limit = PondManagedIndex.pageSize
         }
-        .sheet(isPresented: filterSheetBinding) {
-            if let filterField {
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .filter(let field):
                 ManagedFilterSheet(
-                    field: filterField,
+                    field: field,
                     filter: $columnFilter,
                     entries: store.entries)
+            case .folderPicker:
+                FolderPicker { url in
+                    do {
+                        try driveStore.connect(to: url)
+                        Task { await store.refresh() }
+                    } catch {
+                        connectErrorMessage = error.localizedDescription
+                    }
+                }
+            case .preview(let url):
+                QuickLookPreview(url: url)
+                    .ignoresSafeArea()
+                    .onDisappear {
+                        previewAccessing?.stopAccessingSecurityScopedResource()
+                        previewAccessing = nil
+                    }
             }
         }
-        .sheet(item: previewBinding) { item in
-            QuickLookPreview(url: item.url)
-                .ignoresSafeArea()
-                .onDisappear {
-                    previewAccessing?.stopAccessingSecurityScopedResource()
-                    previewAccessing = nil
-                }
-        }
-        .alert("Managed Files", isPresented: summaryBinding) {
-            Button("OK", role: .cancel) { store.summaryMessage = nil }
+        // One alert modifier for every alert this view can show
+        // (manage prompt, connect error, action summary, error):
+        // stacked .alert modifiers on one view are unreliable.
+        .alert(alertTitle, isPresented: alertBinding) {
+            alertButtons
         } message: {
-            Text(store.summaryMessage ?? "")
-        }
-        .alert("Could not finish", isPresented: errorBinding) {
-            Button("OK", role: .cancel) { store.errorMessage = nil }
-        } message: {
-            Text(store.errorMessage ?? "")
+            Text(alertMessage)
         }
         .confirmationDialog(
             "Move to Drive?",
@@ -243,13 +274,13 @@ struct ManagedFilesView: View {
             limit = PondManagedIndex.pageSize
         }
         .onLongPressGesture(minimumDuration: 0.45) {
-            filterField = field
+            activeSheet = .filter(field)
         }
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(
             "\(field.label), sort\(active > 0 ? ", filter active" : "")")
         .accessibilityHint("Tap to sort. Long-press to filter.")
-        .accessibilityAction(named: "Filter") { filterField = field }
+        .accessibilityAction(named: "Filter") { activeSheet = .filter(field) }
     }
 
     /// REQ-MI-8: selection count, Select All (all filtered files,
@@ -312,17 +343,7 @@ struct ManagedFilesView: View {
     private var list: some View {
         List {
             photosBanner
-            if !store.isDriveConnected {
-                Label("No drive connected — showing local files and last known drive state.",
-                      systemImage: "externaldrive.badge.xmark")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else if !store.isDriveManaged {
-                Label("This drive is not managed yet. Manage it from Home to copy or move files to it and keep its index.",
-                      systemImage: "externaldrive")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            driveBanner
 
             if page.total == 0 && !store.isBusy {
                 Text(searchText.isEmpty && columnFilter.isEmpty
@@ -357,6 +378,155 @@ struct ManagedFilesView: View {
         }
         .listStyle(.plain)
     }
+
+    // MARK: - Drive menu and banners (REQ-UI-1)
+
+    /// Everything the old Home view held, in one toolbar menu:
+    /// drive status/capacity, connect/browse/manage/forget, and
+    /// the Photos and MyDataPond folder browsers.
+    private var driveMenu: some View {
+        Menu {
+            Section("USB Drive") {
+                driveStatusLine
+                switch driveStore.state {
+                case .noDrive:
+                    Button {
+                        activeSheet = .folderPicker
+                    } label: {
+                        Label("Connect Drive",
+                              systemImage: "externaldrive.badge.plus")
+                    }
+                case .unavailable:
+                    Button {
+                        activeSheet = .folderPicker
+                    } label: {
+                        Label("Select Drive Again",
+                              systemImage: "externaldrive.badge.plus")
+                    }
+                    Button(role: .destructive) {
+                        driveStore.forgetDrive()
+                        Task { await store.refresh() }
+                    } label: {
+                        Label("Forget This Drive",
+                              systemImage: "externaldrive.badge.minus")
+                    }
+                case .connected(let info):
+                    NavigationLink {
+                        FolderBrowserView(
+                            folder: info.root,
+                            root: info.root,
+                            rootTitle: info.name,
+                            title: info.name,
+                            kind: .drive)
+                    } label: {
+                        Label("Browse Drive", systemImage: "externaldrive")
+                    }
+                    if !info.isManaged {
+                        Button {
+                            manageDrive()
+                        } label: {
+                            Label("Manage Drive",
+                                  systemImage: "checkmark.seal")
+                        }
+                    }
+                    Button(role: .destructive) {
+                        driveStore.forgetDrive()
+                        Task { await store.refresh() }
+                    } label: {
+                        Label("Forget This Drive",
+                              systemImage: "externaldrive.badge.minus")
+                    }
+                }
+            }
+            Section("iPhone") {
+                NavigationLink {
+                    PhotosView()
+                } label: {
+                    Label("Photos", systemImage: "photo.on.rectangle")
+                }
+                NavigationLink {
+                    FolderBrowserView(
+                        folder: driveStore.localRoot,
+                        root: driveStore.localRoot,
+                        rootTitle: "MyDataPond",
+                        title: "MyDataPond",
+                        kind: .local)
+                } label: {
+                    Label("MyDataPond Folder", systemImage: "iphone")
+                }
+            }
+        } label: {
+            Image(systemName: "externaldrive")
+        }
+        .accessibilityLabel("Drive and locations menu")
+    }
+
+    @ViewBuilder
+    private var driveStatusLine: some View {
+        switch driveStore.state {
+        case .noDrive:
+            Text("No drive connected")
+        case .unavailable(let name):
+            Text("\(name) is not connected")
+        case .connected(let info):
+            if info.totalCapacity > 0 {
+                Text("\(info.name) — \(PondFormat.byteSize(info.freeCapacity)) free of \(PondFormat.byteSize(info.totalCapacity))")
+            } else {
+                Text(info.name)
+            }
+            Text(info.isManaged
+                ? "Managed by My Data Pond" : "Not managed")
+        }
+    }
+
+    /// No drive: banner with the connect action (REQ-DR-1/4).
+    /// Connected but unmanaged: a small note only — after the
+    /// ask-once prompt is declined, Manage lives in the menu so
+    /// the list does not nag (REQ-DR-6).
+    @ViewBuilder
+    private var driveBanner: some View {
+        switch driveStore.state {
+        case .noDrive:
+            VStack(alignment: .leading, spacing: 6) {
+                Label("No drive connected — showing local files and last known drive state. Plug in a USB-C thumb drive, then connect it and select the drive itself (its root folder); MyDataPond remembers it.",
+                      systemImage: "externaldrive.badge.xmark")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Connect Drive") { activeSheet = .folderPicker }
+                    .buttonStyle(.borderedProminent)
+            }
+        case .unavailable(let name):
+            VStack(alignment: .leading, spacing: 6) {
+                Label("\(name) is not connected — showing local files and last known drive state. Plug the drive back in, or select it again.",
+                      systemImage: "externaldrive.badge.xmark")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Select Drive Again") { activeSheet = .folderPicker }
+                    .buttonStyle(.borderedProminent)
+            }
+        case .connected(let info) where !info.isManaged:
+            Label("This drive is not managed yet. Use Manage Drive in the drive menu (top left) to copy or move files to it and keep its index.",
+                  systemImage: "externaldrive")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .connected:
+            EmptyView()
+        }
+    }
+
+    private func manageDrive() {
+        do {
+            try driveStore.manageDrive()
+            Task { await store.refresh() }
+        } catch {
+            // Do not loop the ask-once prompt on failure; Manage
+            // Drive in the menu remains for retrying.
+            driveStore.declineManage()
+            connectErrorMessage = error.localizedDescription
+        }
+    }
+
+
 
     /// REQ-MI-10: when the Photos toggle is on but access is not
     /// full, say so in the list instead of prompting silently.
@@ -503,7 +673,7 @@ struct ManagedFilesView: View {
             Task {
                 if let url = await store.exportPhotosPreview(for: entry) {
                     previewAccessing = nil
-                    previewURL = url
+                    activeSheet = .preview(url)
                 } else {
                     store.errorMessage = "That Photos item could not be exported to preview."
                 }
@@ -515,27 +685,83 @@ struct ManagedFilesView: View {
             return
         }
         previewAccessing = target.accessing
-        previewURL = target.url
+        activeSheet = .preview(target.url)
     }
 
-    // MARK: - Bindings
+    // MARK: - Alert
 
-    private struct PreviewItem: Identifiable {
-        var url: URL
-        var id: String { url.path }
+    private enum ActiveAlert {
+        case managePrompt
+        case connectError
+        case summary
+        case error
     }
 
-    private var previewBinding: Binding<PreviewItem?> {
+    private var activeAlert: ActiveAlert? {
+        if case .connected(let info) = driveStore.state,
+           info.needsManagePrompt {
+            return .managePrompt
+        }
+        if connectErrorMessage != nil { return .connectError }
+        if store.summaryMessage != nil { return .summary }
+        if store.errorMessage != nil { return .error }
+        return nil
+    }
+
+    private var alertTitle: String {
+        switch activeAlert {
+        case .managePrompt: return "Manage this drive with My Data Pond?"
+        case .connectError: return "Could not connect"
+        case .summary: return "Managed Files"
+        case .error: return "Could not finish"
+        case nil: return ""
+        }
+    }
+
+    private var alertMessage: String {
+        switch activeAlert {
+        case .managePrompt:
+            return "Creates a hidden .my-data-pond folder on the drive so My Data Pond recognizes and manages it. Your files are not changed."
+        case .connectError: return connectErrorMessage ?? ""
+        case .summary: return store.summaryMessage ?? ""
+        case .error: return store.errorMessage ?? ""
+        case nil: return ""
+        }
+    }
+
+    @ViewBuilder
+    private var alertButtons: some View {
+        switch activeAlert {
+        case .managePrompt:
+            Button("Manage") { manageDrive() }
+            Button("Not Now", role: .cancel) { driveStore.declineManage() }
+        case .connectError:
+            Button("OK", role: .cancel) { connectErrorMessage = nil }
+        case .summary:
+            Button("OK", role: .cancel) { store.summaryMessage = nil }
+        case .error:
+            Button("OK", role: .cancel) { store.errorMessage = nil }
+        case nil:
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    private var alertBinding: Binding<Bool> {
         Binding(
-            get: { previewURL.map { PreviewItem(url: $0) } },
-            set: { if $0 == nil { previewURL = nil } }
-        )
-    }
-
-    private var summaryBinding: Binding<Bool> {
-        Binding(
-            get: { store.summaryMessage != nil },
-            set: { if !$0 { store.summaryMessage = nil } }
+            get: { activeAlert != nil },
+            set: { presented in
+                // Button actions clear their own state; dismissal
+                // of the manage prompt must not decline it here
+                // (Manage / Not Now decide), so only message
+                // alerts are cleared on dismiss.
+                guard !presented else { return }
+                switch activeAlert {
+                case .connectError: connectErrorMessage = nil
+                case .summary: store.summaryMessage = nil
+                case .error: store.errorMessage = nil
+                case .managePrompt, nil: break
+                }
+            }
         )
     }
 
@@ -543,20 +769,6 @@ struct ManagedFilesView: View {
         Binding(
             get: { pendingMoveIDs != nil },
             set: { if !$0 { pendingMoveIDs = nil } }
-        )
-    }
-
-    private var filterSheetBinding: Binding<Bool> {
-        Binding(
-            get: { filterField != nil },
-            set: { if !$0 { filterField = nil } }
-        )
-    }
-
-    private var errorBinding: Binding<Bool> {
-        Binding(
-            get: { store.errorMessage != nil },
-            set: { if !$0 { store.errorMessage = nil } }
         )
     }
 }

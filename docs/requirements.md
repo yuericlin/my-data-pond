@@ -26,7 +26,7 @@ iPhone and iPad (iOS 17+).
   (plus the drive name) in UserDefaults and reconnects on later launches
   and when the app becomes active, without asking again. A stale bookmark
   is refreshed when possible.
-- **REQ-DR-3** Capacity: home shows the drive name, a capacity bar, and
+- **REQ-DR-3** Capacity: the drive menu shows the drive name and
   free-of-total space from `volumeTotalCapacityKey` and the first
   positive of `volumeAvailableCapacityKey`, important/opportunistic-usage
   readings, and filesystem free size (important-usage reads 0 on external
@@ -40,12 +40,13 @@ iPhone and iPad (iOS 17+).
   root marks the drive as managed by My Data Pond. It holds
   `drive.json` (drive ID, display name, managed date); a folder
   without `drive.json` is still managed and the file is filled in
-  best-effort. Home shows a "Managed by My Data Pond" badge.
+  best-effort. The drive menu shows "Managed by My Data Pond".
 - **REQ-DR-6** Ask once: connecting an unmanaged drive asks once
   ("Manage this drive with My Data Pond?"); the answer is remembered
   per drive (volume UUID, else name + capacity). Declining shows
-  "Not managed" with a Manage button to opt in later; it never
-  re-asks for that drive.
+  "Not managed"; Manage Drive in the drive menu opts in later
+  (a small banner notes it, without nagging); it never re-asks
+  for that drive.
 - **REQ-DR-7** The `.my-data-pond` folder never appears in listings,
   search, or folder pickers (explicit exclusion, case-insensitive —
   dotfile hiding is not guaranteed on FAT/exFAT).
@@ -121,9 +122,12 @@ authorization answer and the library is read through PhotoKit.
 
 ## REQ-UI — Interface
 
-- **REQ-UI-1** Home: drive card or connect empty state explaining the
-  plug-in → Connect → select-root flow, plus the iPhone section with
-  Photos and MyDataPond entries.
+- **REQ-UI-1** Root view: the app launches into Managed Files
+  (there is no Home page). Its toolbar drive menu holds drive
+  status/capacity, Connect/Select Again, Browse Drive, Manage
+  Drive, Forget This Drive, and the Photos and MyDataPond folder
+  browsers; banners carry the connect action when no drive is
+  connected and the ask-once manage prompt (REQ-DR-6).
 - **REQ-UI-2** No hard-coded font sizes: semantic text styles /
   `@ScaledMetric` only, so Dynamic Type works.
 - **REQ-UI-3** Universal app: iPhone portrait, iPad all orientations.
@@ -145,7 +149,8 @@ authorization answer and the library is read through PhotoKit.
   and/or remote location, and indexed/updated timestamps. Existing
   files are indexed in place: an original is never copied into its
   own side's managed folder.
-- **REQ-MI-3** Main view: Managed Files (top of Home) lists every
+- **REQ-MI-3** Main view: Managed Files (the root view, REQ-UI-1)
+  lists every
   managed file with name, time, type, size, sync-status pill
   (**Local / Remote / Synced / Missing** — both sides present reads
   "Synced"), and location. A keyword textbox filters by name and

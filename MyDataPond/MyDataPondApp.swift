@@ -14,9 +14,14 @@ struct MyDataPondApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HomeView()
-                .environmentObject(driveStore)
-                .environmentObject(managedIndexStore)
+            // REQ-UI-1: Managed Files is the root view; drive
+            // connection, Photos, and the MyDataPond folder live
+            // in its toolbar menu and banners.
+            NavigationStack {
+                ManagedFilesView()
+            }
+            .environmentObject(driveStore)
+            .environmentObject(managedIndexStore)
         }
     }
 }
