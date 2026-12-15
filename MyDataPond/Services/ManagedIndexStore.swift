@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Photos
 import PondCore
 
 /// A user-picked file/folder remembered as part of the managed set
@@ -19,7 +20,7 @@ struct PickedSource: Codable, Equatable, Sendable, Identifiable {
     var driveIdentityKey: String?
 }
 
-/// Owns the managed-files index (REQ-MI-1...REQ-MI-8): scanning the
+/// Owns the managed-files index (REQ-MI-1...REQ-MI-10): scanning the
 /// managed set, reconciling the local + drive indexes, Copy/Move
 /// to Drive and Bring Back, and the picked-source configuration. Pure logic lives in
 /// PondCore (`PondManagedIndex`); this class is file-system glue.
@@ -28,6 +29,12 @@ struct PickedSource: Codable, Equatable, Sendable, Identifiable {
 final class ManagedIndexStore: ObservableObject {
     @Published private(set) var entries: [PondManagedEntry] = []
     @Published private(set) var sources: [PickedSource] = []
+    /// REQ-MI-10: Photos is a built-in local source the user can
+    /// turn off in Settings. Default ON; persisted in UserDefaults.
+    @Published private(set) var managePhotos: Bool
+    /// Last known Photos read/write authorization, for the banner
+    /// and Settings row. Refreshed on every index refresh.
+    @Published private(set) var photosAuthorization: PHAuthorizationStatus
     @Published private(set) var isBusy = false
     @Published var errorMessage: String?
     @Published var summaryMessage: String?
@@ -39,6 +46,34 @@ final class ManagedIndexStore: ObservableObject {
     init(driveStore: DriveStore) {
         self.driveStore = driveStore
         sources = Self.loadSources(from: Self.sourcesURL)
+        // Default ON: only an explicit stored false turns it off.
+        managePhotos = UserDefaults.standard.object(
+            forKey: Self.managePhotosKey) as? Bool ?? true
+        photosAuthorization = PhotosService.readWriteStatus()
+    }
+
+    private static let managePhotosKey = "managePhotos"
+
+    /// Settings toggle (REQ-MI-10). Turning Photos off drops its
+    /// entries from the managed set on the next refresh (Synced
+    /// entries become Remote); it never deletes a photo. Turning
+    /// it back on rescans and re-attaches.
+    func setManagePhotos(_ on: Bool) {
+        guard on != managePhotos else { return }
+        managePhotos = on
+        UserDefaults.standard.set(on, forKey: Self.managePhotosKey)
+        Task { await refresh() }
+    }
+
+    func refreshPhotosAuthorization() {
+        photosAuthorization = PhotosService.readWriteStatus()
+    }
+
+    /// Banner action when the toggle is on but access was never
+    /// decided: ask once (iOS remembers), then rescan.
+    func requestPhotosAccess() async {
+        photosAuthorization = await PhotosService.requestReadWrite()
+        await refresh()
     }
 
     // MARK: - Drive state helpers
@@ -80,7 +115,37 @@ final class ManagedIndexStore: ObservableObject {
             return
         }
         isBusy = true
-        let input = makeScanInput()
+        refreshPhotosAuthorization()
+        // REQ-MI-10: scan Photos metadata (no thumbnails/data) only
+        // when the toggle is on and access is granted. When access
+        // is not granted the scan is skipped and last known Photos
+        // state is kept (photosScanned: false), never prompted for
+        // silently from a refresh.
+        var photosFiles: [PondScannedFile] = []
+        var photosScanned = false
+        if managePhotos,
+           photosAuthorization == .authorized || photosAuthorization == .limited {
+            let metadata = await Task.detached(priority: .userInitiated) {
+                PhotosService.managedPhotoMetadata()
+            }.value
+            photosFiles = metadata.map { photo in
+                PondScannedFile(
+                    side: .local,
+                    location: PondManagedLocation(
+                        kind: .photos,
+                        sourceID: photo.localIdentifier,
+                        rootName: "Photos",
+                        relativePath: photo.name),
+                    name: photo.name,
+                    size: photo.size,
+                    created: photo.created,
+                    modified: photo.modified,
+                    type: photo.type)
+            }
+            photosScanned = true
+        }
+        let input = makeScanInput(
+            photosFiles: photosFiles, photosScanned: photosScanned)
         let result = await Task.detached(priority: .userInitiated) {
             Self.scanAndReconcile(input)
         }.value
@@ -95,7 +160,10 @@ final class ManagedIndexStore: ObservableObject {
         }
     }
 
-    private func makeScanInput() -> ScanInput {
+    private func makeScanInput(
+        photosFiles: [PondScannedFile],
+        photosScanned: Bool
+    ) -> ScanInput {
         let info = connectedInfo
         let remoteSources = (info?.isManaged ?? false)
             ? visibleSources(side: .remote)
@@ -107,6 +175,9 @@ final class ManagedIndexStore: ObservableObject {
             localSources: visibleSources(side: .local),
             remoteSources: remoteSources,
             activeSourceIDs: Set(sources.map(\.id)),
+            photosFiles: photosFiles,
+            photosManaged: managePhotos,
+            photosScanned: photosScanned,
             localIndexURL: Self.localIndexURL,
             driveIndexURL: (info?.isManaged ?? false)
                 ? info?.root
@@ -174,15 +245,31 @@ final class ManagedIndexStore: ObservableObject {
             return
         }
         isBusy = true
+        // REQ-MI-10: entries whose local copy is a Photos asset are
+        // exported through PhotoKit (async, main-actor); everything
+        // else is plain file copying in a detached task. Bring Back
+        // never reads from Photos, so it stays all-files.
+        let photosEntries = action == .bringBack ? [] : eligible.filter {
+            $0.local?.kind == .photos
+        }
+        let fileEntries = eligible.filter {
+            action == .bringBack || $0.local?.kind != .photos
+        }
         let input = TransferInput(
-            entries: eligible,
+            entries: fileEntries,
             action: action,
             localRoot: driveStore.localRoot,
             driveRoot: connectedInfo?.root,
             localSources: visibleSources(side: .local))
-        let outcome = await Task.detached(priority: .userInitiated) {
+        var outcome = await Task.detached(priority: .userInitiated) {
             Self.performTransfer(input)
         }.value
+        if !photosEntries.isEmpty {
+            let photosOutcome = await performPhotosTransfer(
+                entries: photosEntries, action: action)
+            outcome.successes += photosOutcome.successes
+            outcome.failures += photosOutcome.failures
+        }
 
         // Fold results back into the index and persist both copies.
         // A completed Move clears the local location entirely (nil,
@@ -255,6 +342,133 @@ final class ManagedIndexStore: ObservableObject {
                 .appendingPathComponent(PondManagedIndexFile.fileName)
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    // MARK: - Photos transfer (REQ-MI-10)
+
+    /// Copy/Move to Drive for entries whose local copy is a Photos
+    /// asset. Copy exports the original (plus Live Photo paired
+    /// video) into the drive's `MyDataPond/`, hashes the primary
+    /// file, and the entry becomes Synced. Move additionally
+    /// verifies the drive copy, then deletes all moved assets in
+    /// ONE PhotoKit request (one system confirmation); cancelling
+    /// it leaves those entries Synced, nothing lost. A Synced
+    /// Photos Move verifies the existing drive copy first.
+    private func performPhotosTransfer(
+        entries: [PondManagedEntry],
+        action: ManagedTransferAction
+    ) async -> TransferOutcome {
+        var successes: [TransferSuccess] = []
+        var failures: [TransferFailure] = []
+        guard let driveRoot = connectedInfo?.root else {
+            return TransferOutcome(
+                successes: [],
+                failures: entries.map {
+                    TransferFailure(name: $0.name, message: "Connect a managed drive first.")
+                })
+        }
+        let destinationFolder = driveRoot
+            .appendingPathComponent("MyDataPond", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: destinationFolder, withIntermediateDirectories: true)
+        var existing = Set(
+            (try? FileManager.default.contentsOfDirectory(
+                atPath: destinationFolder.path)) ?? [])
+        // Assets whose drive copy verified; deleted in one batch.
+        var pendingDelete: [(entry: PondManagedEntry, assetID: String, successIndex: Int)] = []
+
+        for entry in entries {
+            guard let assetID = entry.local?.sourceID else {
+                failures.append(TransferFailure(
+                    name: entry.name, message: "That item is no longer in Photos."))
+                continue
+            }
+            do {
+                if action == .moveToDrive && entry.status == .synced {
+                    // Drive copy already exists: verify, then delete.
+                    guard let remote = entry.remote else {
+                        throw PondError.message("No copy on the drive.")
+                    }
+                    let remoteURL = remote.kind == .managedFolder
+                        ? destinationFolder.appendingPathComponent(remote.relativePath)
+                        : driveRoot.appendingPathComponent(remote.relativePath)
+                    try Self.verifyCopy(at: remoteURL, entry: entry)
+                    successes.append(TransferSuccess(
+                        entryID: entry.id, name: entry.name, location: nil,
+                        clearLocal: false, sha256: entry.sha256, partialNote: nil))
+                    pendingDelete.append((entry, assetID, successes.count - 1))
+                    continue
+                }
+                let exported = try await PhotosService.exportAsset(
+                    localIdentifier: assetID,
+                    toFolder: destinationFolder,
+                    existing: existing)
+                existing.formUnion(exported.writtenNames)
+                let primaryURL = destinationFolder
+                    .appendingPathComponent(exported.primaryName)
+                let hash = Self.sha256Hex(of: primaryURL)
+                let location = PondManagedLocation(
+                    kind: .managedFolder, rootName: "MyDataPond",
+                    relativePath: exported.primaryName)
+                guard action == .moveToDrive else {
+                    successes.append(TransferSuccess(
+                        entryID: entry.id, name: entry.name, location: location,
+                        clearLocal: false, sha256: hash, partialNote: nil))
+                    continue
+                }
+                // Move: delete the asset only after the drive copy
+                // verifies (size, and SHA-256 when computed).
+                do {
+                    try Self.verifyCopy(
+                        at: primaryURL, entry: entry, expectedHash: hash)
+                } catch {
+                    successes.append(TransferSuccess(
+                        entryID: entry.id, name: entry.name, location: location,
+                        clearLocal: false, sha256: hash,
+                        partialNote: "drive copy could not be verified (\(error.localizedDescription)), so the Photos item was kept"))
+                    continue
+                }
+                successes.append(TransferSuccess(
+                    entryID: entry.id, name: entry.name, location: location,
+                    clearLocal: false, sha256: hash, partialNote: nil))
+                pendingDelete.append((entry, assetID, successes.count - 1))
+            } catch {
+                failures.append(TransferFailure(
+                    name: entry.name, message: error.localizedDescription))
+            }
+        }
+
+        if !pendingDelete.isEmpty {
+            let deleted = await PhotosService.deleteAssets(
+                localIdentifiers: pendingDelete.map { $0.assetID })
+            for pending in pendingDelete {
+                if deleted {
+                    successes[pending.successIndex].clearLocal = true
+                } else {
+                    successes[pending.successIndex].partialNote =
+                        "the Photos delete was cancelled, so the item stays in Photos"
+                }
+            }
+        }
+        return TransferOutcome(successes: successes, failures: failures)
+    }
+
+    /// REQ-MI-10 preview: export a Photos asset's original to a
+    /// temp file for Quick Look. Nil when the entry has no present
+    /// Photos copy or the export fails.
+    func exportPhotosPreview(for entry: PondManagedEntry) async -> URL? {
+        guard entry.localPresent, entry.local?.kind == .photos,
+              let assetID = entry.local?.sourceID
+        else { return nil }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MyDataPondPreview", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true)
+        guard let exported = try? await PhotosService.exportAsset(
+            localIdentifier: assetID, toFolder: folder, existing: [])
+        else { return nil }
+        return folder.appendingPathComponent(exported.primaryName)
     }
 
     // MARK: - Picked sources (REQ-MI-5)
@@ -379,6 +593,10 @@ final class ManagedIndexStore: ObservableObject {
         case (.remote, .pickedFolder), (.remote, .pickedFile):
             guard let root = connectedInfo?.root else { return nil }
             return (root.appendingPathComponent(location.relativePath), nil)
+        case (.local, .photos), (.remote, .photos):
+            // REQ-MI-10: no file URL; preview exports to a temp
+            // file via exportPhotosPreview(for:).
+            return nil
         case (.local, .pickedFolder), (.local, .pickedFile):
             guard let sourceID = location.sourceID,
                   let source = sources.first(where: { $0.id == sourceID }),
@@ -443,6 +661,9 @@ private struct ScanInput: Sendable {
     var localSources: [PickedSource]
     var remoteSources: [PickedSource]
     var activeSourceIDs: Set<String>
+    var photosFiles: [PondScannedFile]
+    var photosManaged: Bool
+    var photosScanned: Bool
     var localIndexURL: URL
     var driveIndexURL: URL?
     var now: Date
@@ -500,6 +721,8 @@ extension ManagedIndexStore {
         for source in input.localSources {
             scannedLocal += scanPickedLocal(source)
         }
+        // REQ-MI-10: Photos assets are indexed in place.
+        scannedLocal += input.photosFiles
         scannedLocal = dedupe(scannedLocal)
 
         var scannedRemote: [PondScannedFile] = []
@@ -521,6 +744,8 @@ extension ManagedIndexStore {
             scannedRemote: scannedRemote,
             remoteScanned: input.driveRoot != nil,
             activeSourceIDs: input.activeSourceIDs,
+            photosManaged: input.photosManaged,
+            photosScanned: input.photosScanned,
             now: input.now)
 
         // Write both indexes back (REQ-MI-1/REQ-MI-6).
@@ -696,6 +921,10 @@ extension ManagedIndexStore {
             return "MyDataPond/" + file.location.relativePath.lowercased()
         case .pickedFolder, .pickedFile:
             return file.location.relativePath.lowercased()
+        case .photos:
+            // One asset, one slot; never a physical-path duplicate
+            // of a folder file.
+            return "Photos/" + (file.location.sourceID ?? file.location.relativePath)
         }
     }
 
@@ -850,6 +1079,9 @@ extension ManagedIndexStore {
                 throw PondError.message("No local copy on the iPhone.")
             }
             switch location.kind {
+            case .photos:
+                // Handled by performPhotosTransfer; never a file URL.
+                throw PondError.message("Photos items are exported, not copied as files.")
             case .managedFolder:
                 return (input.localRoot.appendingPathComponent(location.relativePath), nil)
             case .pickedFolder, .pickedFile:
@@ -874,6 +1106,8 @@ extension ManagedIndexStore {
                 throw PondError.message("No copy on the drive to bring back.")
             }
             switch location.kind {
+            case .photos:
+                throw PondError.message("No copy on the drive to bring back.")
             case .managedFolder:
                 return (driveRoot.appendingPathComponent("MyDataPond", isDirectory: true)
                     .appendingPathComponent(location.relativePath), nil)

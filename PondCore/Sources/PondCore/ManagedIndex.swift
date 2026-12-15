@@ -23,11 +23,16 @@ public enum PondManagedSide: String, Codable, Equatable, Sendable {
 ///   drive root, and `relativePath` is then drive-root-relative).
 /// - pickedFile: the user-picked file itself; `relativePath` is its
 ///   name (local) or drive-root-relative path (remote).
+/// - photos: a Photos library asset (local only, REQ-MI-10);
+///   `sourceID` is the asset's local identifier and `relativePath`
+///   its original filename. Additive in index version 1: older
+///   indexes without it decode unchanged.
 public struct PondManagedLocation: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Equatable, Sendable {
         case managedFolder
         case pickedFolder
         case pickedFile
+        case photos
     }
 
     public var kind: Kind
@@ -476,6 +481,12 @@ public enum PondManagedIndex {
     ///   belonging to a removed source are dropped (stop managing);
     ///   entries left with no location at all are dropped. Managed
     ///   folder locations are always active.
+    /// - `photosManaged`: the Settings "Manage Photos" toggle
+    ///   (REQ-MI-10). False drops every Photos location (Photos-only
+    ///   entries disappear, Synced entries become Remote; no photo
+    ///   is deleted). `photosScanned` is false when the toggle is
+    ///   on but Photos access is not granted, so last known Photos
+    ///   state is kept instead of being marked Missing.
     ///
     /// A scanned file first matches the entry occupying its exact
     /// slot, then an entry with no copy on that side that is the same
@@ -489,14 +500,18 @@ public enum PondManagedIndex {
         scannedRemote: [PondScannedFile],
         remoteScanned: Bool,
         activeSourceIDs: Set<String>,
+        photosManaged: Bool = true,
+        photosScanned: Bool = true,
         now: Date
     ) -> [PondManagedEntry] {
         var result = entries.compactMap { entry -> PondManagedEntry? in
             var entry = entry
-            if let local = entry.local, !isActive(local, activeSourceIDs: activeSourceIDs) {
+            if let local = entry.local,
+               !isActive(local, activeSourceIDs: activeSourceIDs, photosManaged: photosManaged) {
                 entry.local = nil
             }
-            if let remote = entry.remote, !isActive(remote, activeSourceIDs: activeSourceIDs) {
+            if let remote = entry.remote,
+               !isActive(remote, activeSourceIDs: activeSourceIDs, photosManaged: photosManaged) {
                 entry.remote = nil
             }
             return (entry.local == nil && entry.remote == nil) ? nil : entry
@@ -512,6 +527,10 @@ public enum PondManagedIndex {
         for index in result.indices {
             for side in [PondManagedSide.local, .remote] {
                 if side == .remote && !remoteScanned { continue }
+                // Photos not scanned (access not granted): keep
+                // last known state, do not mark Missing.
+                if !photosScanned,
+                   result[index].location(on: side)?.kind == .photos { continue }
                 guard var location = result[index].location(on: side),
                       location.present,
                       !(foundSlots[side]?.contains(location.slotKey) ?? false)
@@ -524,7 +543,15 @@ public enum PondManagedIndex {
         return result
     }
 
-    private static func isActive(_ location: PondManagedLocation, activeSourceIDs: Set<String>) -> Bool {
+    private static func isActive(
+        _ location: PondManagedLocation,
+        activeSourceIDs: Set<String>,
+        photosManaged: Bool
+    ) -> Bool {
+        // REQ-MI-10: a Photos location's sourceID is the asset's
+        // local identifier, not a picked source; the toggle alone
+        // decides whether it stays managed.
+        if location.kind == .photos { return photosManaged }
         guard let sourceID = location.sourceID else { return true }
         return activeSourceIDs.contains(sourceID)
     }

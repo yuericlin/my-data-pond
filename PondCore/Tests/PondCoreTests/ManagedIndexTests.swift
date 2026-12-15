@@ -342,4 +342,73 @@ final class ManagedIndexTests: XCTestCase {
             PondManagedIndex.distinctLocations(all).map { "\($0.label):\($0.count)" },
             ["Drive MyDataPond:2", "iPhone MyDataPond:2", "iPhone Photos:1"])
     }
+
+    // REQ-MI-10: Photos is a built-in local source; the Settings
+    // toggle can turn it off. Off drops Photos locations only
+    // (Photos-only entries disappear, Synced becomes Remote);
+    // on again rescans and re-attaches. Access not granted keeps
+    // last known state; an asset deleted externally goes Missing.
+    func testREQ_MI_10_photosToggle() {
+        let photo = location(kind: .photos, sourceID: "asset-1", root: "Photos", path: "cat.jpg")
+        let drive = location(path: "cat.jpg")
+        let photosOnly = entry(id: "ph", local: photo)
+        let synced = entry(id: "sy", local: photo, remote: drive)
+        XCTAssertEqual(photosOnly.status, .local)
+        XCTAssertEqual(photosOnly.locationLabels, ["iPhone Photos"])
+        XCTAssertTrue(photosOnly.canCopyToDrive)
+        XCTAssertTrue(photosOnly.canMoveToDrive)
+
+        // Toggle OFF: Photos-only entry drops, Synced becomes Remote.
+        let off = PondManagedIndex.reconcile(
+            entries: [photosOnly, synced],
+            scannedLocal: [], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: [],
+            photosManaged: false, photosScanned: false, now: now)
+        XCTAssertEqual(off.map(\.id), ["sy"])
+        XCTAssertEqual(off.first?.status, .remote)
+        XCTAssertNil(off.first?.local)
+
+        // Toggle back ON: the rescan re-attaches by name+size+time.
+        let scan = PondScannedFile(
+            side: .local, location: photo, name: "cat.jpg", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "jpg")
+        let backOn = PondManagedIndex.reconcile(
+            entries: off, scannedLocal: [scan], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: [],
+            photosManaged: true, photosScanned: true, now: now)
+        XCTAssertEqual(backOn.count, 1)
+        XCTAssertEqual(backOn.first?.status, .synced)
+        XCTAssertEqual(backOn.first?.local?.kind, .photos)
+        XCTAssertEqual(backOn.first?.local?.sourceID, "asset-1")
+
+        // Toggle ON but access not granted: not scanned, last known
+        // Photos state is kept (not marked Missing).
+        let unauthorized = PondManagedIndex.reconcile(
+            entries: [photosOnly], scannedLocal: [], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: [],
+            photosManaged: true, photosScanned: false, now: now)
+        XCTAssertEqual(unauthorized.first?.status, .local)
+
+        // Asset deleted in Photos: scanned and not found -> Missing
+        // (kept in the index, like any vanished copy).
+        let deleted = PondManagedIndex.reconcile(
+            entries: [photosOnly], scannedLocal: [], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: [],
+            photosManaged: true, photosScanned: true, now: now)
+        XCTAssertEqual(deleted.count, 1)
+        XCTAssertEqual(deleted.first?.status, .missing)
+
+        // A fresh Photos scan creates a Local entry, and the photos
+        // kind round-trips through index version 1 JSON.
+        let fresh = PondManagedIndex.reconcile(
+            entries: [], scannedLocal: [scan], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: [],
+            photosManaged: true, photosScanned: true, now: now)
+        XCTAssertEqual(fresh.first?.status, .local)
+        let file = PondManagedIndexFile(updatedAt: now, entries: fresh)
+        let decoded = PondManagedIndex.decode(
+            try! PondManagedIndex.encode(file))
+        XCTAssertEqual(decoded?.entries.first?.local?.kind, .photos)
+        XCTAssertEqual(decoded?.entries.first?.local?.sourceID, "asset-1")
+    }
 }

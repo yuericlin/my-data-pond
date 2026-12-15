@@ -15,6 +15,21 @@ struct PhotoAlbumInfo: Identifiable, Equatable {
     static let recentsID = "recents"
 }
 
+/// Metadata for one Photos asset in the managed index (REQ-MI-10).
+/// Plain Sendable values extracted from PHAsset/PHAssetResource, so
+/// scanning never carries PhotoKit objects across tasks.
+struct ManagedPhotoMetadata: Sendable {
+    var localIdentifier: String
+    var name: String
+    /// Primary (original photo/video) resource size; a Live Photo's
+    /// paired video is exported alongside but is not counted here,
+    /// so the entry size matches the primary drive copy.
+    var size: Int64
+    var created: Date?
+    var modified: Date
+    var type: String
+}
+
 /// PhotoKit access (REQ-PH-1...REQ-PH-5). Photos is not a folder, so
 /// there is no bookmark to save: iOS remembers the user's authorization
 /// answer, and the library is read through PhotoKit each time.
@@ -171,6 +186,100 @@ enum PhotosService {
                 } else {
                     continuation.resume()
                 }
+            }
+        }
+    }
+
+    // MARK: - Managed index (REQ-MI-10)
+
+    /// Metadata for every image/video asset, newest first. Reads no
+    /// thumbnails or file data; with limited access this is only the
+    /// assets the user selected. Call only when authorized/limited.
+    static func managedPhotoMetadata() -> [ManagedPhotoMetadata] {
+        let fetched = PHAsset.fetchAssets(with: mediaOptions())
+        var result: [ManagedPhotoMetadata] = []
+        result.reserveCapacity(fetched.count)
+        fetched.enumerateObjects { asset, _, _ in
+            guard let resource = primaryResources(of: asset).first else { return }
+            let name = fileName(for: resource, asset: asset)
+            // PHAssetResource has no public fileSize; the KVC value
+            // is the long-standing way to read it. Guarded: unknown
+            // size records 0 rather than crashing.
+            var size: Int64 = 0
+            if resource.responds(to: Selector(("fileSize"))),
+               let value = resource.value(forKey: "fileSize") as? NSNumber {
+                size = value.int64Value
+            }
+            result.append(ManagedPhotoMetadata(
+                localIdentifier: asset.localIdentifier,
+                name: name,
+                size: size,
+                created: asset.creationDate,
+                modified: asset.modificationDate ?? asset.creationDate
+                    ?? Date(timeIntervalSince1970: 0),
+                type: (name as NSString).pathExtension.lowercased()))
+        }
+        return result
+    }
+
+    /// Export one asset's original resource(s) into `folder`
+    /// (REQ-MI-10 Copy/Move to Drive, preview). The primary file is
+    /// unique-named against `existing`; a Live Photo's paired video
+    /// follows with the same base name when free. Returns the
+    /// primary file's name and every name written. iCloud originals
+    /// may download (network access allowed).
+    static func exportAsset(
+        localIdentifier: String,
+        toFolder folder: URL,
+        existing: Set<String>
+    ) async throws -> (primaryName: String, writtenNames: [String]) {
+        let fetched = PHAsset.fetchAssets(
+            withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let asset = fetched.firstObject else {
+            throw PondError.message("That item is no longer in Photos.")
+        }
+        let resources = primaryResources(of: asset)
+        guard let primary = resources.first else {
+            throw PondError.message("That item has no original file to copy.")
+        }
+        var taken = existing
+        var written: [String] = []
+        let primaryName = PondNaming.uniqueName(
+            for: fileName(for: primary, asset: asset),
+            isDirectory: false, existing: taken)
+        try await write(resource: primary, to: folder.appendingPathComponent(primaryName))
+        taken.insert(primaryName)
+        written.append(primaryName)
+        for resource in resources.dropFirst() {
+            // Paired video: same base name as the primary when the
+            // extension allows, so the pair stays together.
+            let paired = fileName(for: resource, asset: asset)
+            let pairedExt = (paired as NSString).pathExtension
+            let base = (primaryName as NSString).deletingPathExtension
+            let wanted = pairedExt.isEmpty ? paired : "\(base).\(pairedExt)"
+            let name = PondNaming.uniqueName(
+                for: wanted, isDirectory: false, existing: taken)
+            try await write(resource: resource, to: folder.appendingPathComponent(name))
+            taken.insert(name)
+            written.append(name)
+        }
+        return (primaryName, written)
+    }
+
+    /// Delete assets in ONE PhotoKit change request, so iOS shows a
+    /// single system confirmation for the whole Move batch
+    /// (REQ-MI-10). Returns false when the user cancels that
+    /// confirmation (or PhotoKit refuses); the assets stay.
+    static func deleteAssets(localIdentifiers: [String]) async -> Bool {
+        guard !localIdentifiers.isEmpty else { return true }
+        let fetched = PHAsset.fetchAssets(
+            withLocalIdentifiers: localIdentifiers, options: nil)
+        guard fetched.count > 0 else { return true }
+        return await withCheckedContinuation { continuation in
+            PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets(fetched)
+            } completionHandler: { success, _ in
+                continuation.resume(returning: success)
             }
         }
     }

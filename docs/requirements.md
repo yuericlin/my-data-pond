@@ -137,7 +137,8 @@ authorization answer and the library is read through PhotoKit.
   from a scan instead of crashing. (Round-trip unit-tested.)
 - **REQ-MI-2** Managed set and metadata: managed files are the
   contents of the managed folders (iPhone `MyDataPond/` and the
-  drive's `MyDataPond/`) plus user-picked remembered local/remote
+  drive's `MyDataPond/`), the Photos library (REQ-MI-10, toggle
+  default on), plus user-picked remembered local/remote
   files and folders. Each entry stores identity (stable ID), name,
   size, created/modified times, type, SHA-256 when computed (lazily,
   when a copy/move/bring-back is made — scanning does not hash), local
@@ -216,3 +217,27 @@ authorization answer and the library is read through PhotoKit.
   per-sheet clear) removes them; any filter change resets paging
   to the top 100, and Select All still means all filtered files.
   (Filter model/apply/distinct-counts unit-tested.)
+- **REQ-MI-10** Photos built-in source: Photos is a built-in local
+  managed source with a **Manage Photos toggle in Settings,
+  default ON** (persisted). On + authorized: every photo/video
+  asset is indexed in place (original filename, created/modified
+  dates, type, primary-resource size, location "iPhone Photos";
+  SHA-256 lazily at copy time) — scanning reads metadata only.
+  Limited access indexes only the selected assets and says so.
+  Access never decided: Managed Files shows an "Allow Photos
+  Access" banner button instead of prompting silently; denied
+  shows Settings guidance. **Turning the toggle off** removes
+  Photos entries from the managed set (Photos-only entries
+  disappear, Synced entries become Remote) and never deletes a
+  photo; turning it back on rescans and re-attaches (asset ID,
+  then hash/name+size+time). An asset deleted in Photos is marked
+  Missing like any vanished copy. Copy to Drive exports the
+  original (Live Photo paired video alongside, iCloud originals
+  may download) into the drive's `MyDataPond/` → Synced. Move to
+  Drive verifies the drive copy, then deletes the moved assets
+  in one PhotoKit request (one system confirmation); cancelling
+  leaves them Synced — nothing lost. Bring Back is unchanged
+  (iPhone `MyDataPond/`). Preview exports the original to a temp
+  file for Quick Look. The `photos` location kind is additive in
+  index version 1; older indexes decode unchanged.
+  (Toggle/reconcile unit-tested.)

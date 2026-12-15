@@ -1,8 +1,11 @@
 import SwiftUI
+import Photos
 import PondCore
 
-/// Managed folders/files configuration (REQ-MI-5): the built-in
-/// MyDataPond folders are always managed; user-picked local/remote
+/// Managed folders/files configuration (REQ-MI-5, REQ-MI-10): the
+/// built-in MyDataPond folders are always managed, Photos is a
+/// built-in local source with a toggle (default on); user-picked
+/// local/remote
 /// folders and individual files can be added and removed. Only the
 /// currently connected drive is shown — never disconnected drives.
 /// Removing a source stops managing it; files are not deleted.
@@ -47,6 +50,7 @@ struct ManagedSettingsView: View {
                 builtInRow(
                     name: "MyDataPond",
                     detail: "On this iPhone — always managed")
+                photosRow
                 ForEach(store.visibleSources(side: .local)) { source in
                     sourceRow(source)
                 }
@@ -54,7 +58,7 @@ struct ManagedSettingsView: View {
             } header: {
                 Text("iPhone")
             } footer: {
-                Text("Picked folders and files are indexed in place — they are not copied into MyDataPond. Removing one stops managing it; the files stay where they are.")
+                Text("Photos and picked folders/files are indexed in place — they are not copied into MyDataPond. Turning Photos off or removing a pick stops managing it; nothing is deleted, and files already on the drive become Remote.")
             }
 
             Section {
@@ -82,6 +86,7 @@ struct ManagedSettingsView: View {
                 Text("Only the connected drive is shown. Its index lives in the hidden .my-data-pond folder; picked files stay in their original place on the drive.")
             }
         }
+        .onAppear { store.refreshPhotosAuthorization() }
         .navigationTitle("Managed Folders & Files")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $picker) { kind in
@@ -114,6 +119,45 @@ struct ManagedSettingsView: View {
             Image(systemName: "folder.fill")
         }
         .badge("Built-in")
+    }
+
+    /// REQ-MI-10: Photos built-in source, toggle default ON. The
+    /// detail line reflects the current authorization state.
+    private var photosRow: some View {
+        Toggle(isOn: Binding(
+            get: { store.managePhotos },
+            set: { store.setManagePhotos($0) }
+        )) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Photos")
+                    Text(photosDetail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "photo.on.rectangle")
+            }
+        }
+        .badge("Built-in")
+    }
+
+    private var photosDetail: String {
+        guard store.managePhotos else {
+            return "Off — Photos items are not in Managed Files"
+        }
+        switch store.photosAuthorization {
+        case .authorized:
+            return "All photos and videos, indexed in place"
+        case .limited:
+            return "Limited access — only the photos you selected are indexed"
+        case .notDetermined:
+            return "Allow Photos access in Managed Files to index your library"
+        case .denied, .restricted:
+            return "Access denied — allow it in Settings > Privacy & Security > Photos"
+        @unknown default:
+            return "Indexed in place"
+        }
     }
 
     private func sourceRow(_ source: PickedSource) -> some View {

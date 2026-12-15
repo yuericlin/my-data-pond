@@ -1,4 +1,6 @@
 import SwiftUI
+import Photos
+import UIKit
 import PondCore
 
 /// Managed Files main view (REQ-MI-3, REQ-MI-8, REQ-MI-9): keyword
@@ -9,6 +11,7 @@ import PondCore
 struct ManagedFilesView: View {
     @EnvironmentObject private var store: ManagedIndexStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     @State private var searchText = ""
     @State private var sortField: PondManagedSortField = .name
@@ -307,6 +310,7 @@ struct ManagedFilesView: View {
 
     private var list: some View {
         List {
+            photosBanner
             if !store.isDriveConnected {
                 Label("No drive connected — showing local files and last known drive state.",
                       systemImage: "externaldrive.badge.xmark")
@@ -321,7 +325,7 @@ struct ManagedFilesView: View {
 
             if page.total == 0 && !store.isBusy {
                 Text(searchText.isEmpty && columnFilter.isEmpty
-                    ? "No managed files yet. Files in the MyDataPond folders are managed automatically; add more folders or files in settings (gear)."
+                    ? "No managed files yet. Photos and the MyDataPond folders are managed automatically; add more folders or files in settings (gear)."
                     : "No managed files match the current search and filters.")
                     .foregroundStyle(.secondary)
             }
@@ -351,6 +355,51 @@ struct ManagedFilesView: View {
             }
         }
         .listStyle(.plain)
+    }
+
+    /// REQ-MI-10: when the Photos toggle is on but access is not
+    /// full, say so in the list instead of prompting silently.
+    /// Not-determined offers the one-time request; denied points
+    /// to Settings; limited notes only selected items are indexed.
+    @ViewBuilder
+    private var photosBanner: some View {
+        if store.managePhotos {
+            switch store.photosAuthorization {
+            case .notDetermined:
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Photos is a managed source, but MyDataPond does not have access yet. Allow access to index your photos and videos here.",
+                          systemImage: "photo.on.rectangle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("Allow Photos Access") {
+                        Task { await store.requestPhotosAccess() }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            case .denied, .restricted:
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Photos access is denied, so Photos items cannot be indexed. Allow it in Settings, or turn Photos off in Managed Files settings.",
+                          systemImage: "photo.on.rectangle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            openURL(url)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            case .limited:
+                Label("Limited Photos access — only the photos you selected are indexed.",
+                      systemImage: "photo.on.rectangle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            case .authorized:
+                EmptyView()
+            @unknown default:
+                EmptyView()
+            }
+        }
     }
 
     private func row(for entry: PondManagedEntry) -> some View {
@@ -444,6 +493,19 @@ struct ManagedFilesView: View {
     }
 
     private func preview(_ entry: PondManagedEntry) {
+        // REQ-MI-10: a Photos copy has no file URL; export the
+        // original to a temp file for Quick Look.
+        if entry.localPresent, entry.local?.kind == .photos {
+            Task {
+                if let url = await store.exportPhotosPreview(for: entry) {
+                    previewAccessing = nil
+                    previewURL = url
+                } else {
+                    store.errorMessage = "That Photos item could not be exported to preview."
+                }
+            }
+            return
+        }
         guard let target = store.previewTarget(for: entry) else {
             store.errorMessage = "That copy is not available to preview."
             return
