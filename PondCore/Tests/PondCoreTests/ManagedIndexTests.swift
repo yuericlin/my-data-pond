@@ -411,4 +411,87 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(decoded?.entries.first?.local?.kind, .photos)
         XCTAssertEqual(decoded?.entries.first?.local?.sourceID, "asset-1")
     }
+
+    // REQ-MI-11: each picked source has a Settings toggle. Off
+    // drops that source's locations only (local-only entries
+    // disappear, Synced becomes Remote, a disabled remote source
+    // leaves Local) without marking anything Missing; the source
+    // stays configured, so on again rescans and re-attaches.
+    func testREQ_MI_11_sourceToggle() {
+        let localPick = location(
+            kind: .pickedFolder, sourceID: "docs", root: "Docs", path: "a.txt")
+        let remotePick = location(
+            kind: .pickedFolder, sourceID: "drive-docs", root: "Docs", path: "b.txt")
+        let localOnly = entry(
+            id: "lo", name: "c.txt",
+            local: location(
+                kind: .pickedFolder, sourceID: "docs", root: "Docs", path: "c.txt"))
+        let synced = entry(
+            id: "sy", name: "a.txt", local: localPick,
+            remote: location(path: "a.txt"))
+        let remoteOnly = entry(
+            id: "ro", name: "b.txt",
+            local: location(path: "b.txt"), remote: remotePick)
+        let all = [localOnly, synced, remoteOnly]
+        let active: Set<String> = ["docs", "drive-docs"]
+
+        // Settings row counts come from the index entries.
+        XCTAssertEqual(
+            PondManagedIndex.sourceFileCount(all, sourceID: "docs"), 2)
+        XCTAssertEqual(
+            PondManagedIndex.sourceFileCount(all, sourceID: "drive-docs"), 1)
+        XCTAssertEqual(
+            PondManagedIndex.sourceFileCount(all, sourceID: "nope"), 0)
+
+        // Local source OFF (still configured, not scanned): its
+        // entries drop / become Remote; nothing goes Missing.
+        let off = PondManagedIndex.reconcile(
+            entries: all, scannedLocal: [], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: active,
+            disabledSourceIDs: ["docs"], now: now)
+        XCTAssertEqual(Set(off.map(\.id)), ["sy", "ro"])
+        XCTAssertEqual(off.first(where: { $0.id == "sy" })?.status, .remote)
+        XCTAssertNil(off.first(where: { $0.id == "sy" })?.local)
+        XCTAssertEqual(
+            PondManagedIndex.sourceFileCount(off, sourceID: "docs"), 0)
+
+        // Remote source OFF too: the Synced entry's local copy
+        // (managed folder) keeps it Local, remote pick dropped.
+        let managedLocal = PondScannedFile(
+            side: .local, location: location(path: "b.txt"),
+            name: "b.txt", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "txt")
+        let managedRemote = PondScannedFile(
+            side: .remote, location: location(path: "a.txt"),
+            name: "a.txt", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "txt")
+        let bothOff = PondManagedIndex.reconcile(
+            entries: all, scannedLocal: [managedLocal],
+            scannedRemote: [managedRemote],
+            remoteScanned: true, activeSourceIDs: active,
+            disabledSourceIDs: ["docs", "drive-docs"], now: now)
+        XCTAssertEqual(Set(bothOff.map(\.id)), ["sy", "ro"])
+        XCTAssertEqual(bothOff.first(where: { $0.id == "ro" })?.status, .local)
+        XCTAssertNil(bothOff.first(where: { $0.id == "ro" })?.remote)
+
+        // Back ON: the rescan re-attaches to the surviving entry
+        // (name+size+time) and recreates the dropped one as Local.
+        let scan = PondScannedFile(
+            side: .local, location: localPick, name: "a.txt", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "txt")
+        let scanC = PondScannedFile(
+            side: .local,
+            location: location(
+                kind: .pickedFolder, sourceID: "docs", root: "Docs", path: "c.txt"),
+            name: "c.txt", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "txt")
+        let backOn = PondManagedIndex.reconcile(
+            entries: off, scannedLocal: [scan, scanC], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: active,
+            disabledSourceIDs: [], now: now)
+        XCTAssertEqual(backOn.count, 3)
+        XCTAssertEqual(backOn.first(where: { $0.id == "sy" })?.status, .synced)
+        XCTAssertEqual(
+            backOn.first(where: { $0.id == "sy" })?.local?.sourceID, "docs")
+    }
 }

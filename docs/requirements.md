@@ -178,8 +178,9 @@ authorization answer and the library is read through PhotoKit.
   are updated after every action. (Eligibility and
   move-then-reconcile unit-tested.)
 - **REQ-MI-5** Settings: a gear page configures local and remote
-  folders and individual files (add via document picker, remove =
-  stop managing, files are not deleted). The built-in MyDataPond
+  folders and individual files (add via document picker, toggle
+  off/on per REQ-MI-11, remove = stop managing and forget the
+  pick, files are not deleted). The built-in MyDataPond
   folders are always managed and shown as such. Only the currently
   connected drive and local locations are shown — never
   disconnected drives.
@@ -241,3 +242,18 @@ authorization answer and the library is read through PhotoKit.
   file for Quick Look. The `photos` location kind is additive in
   index version 1; older indexes decode unchanged.
   (Toggle/reconcile unit-tested.)
+- **REQ-MI-11** Per-source toggle: every user-picked source (local
+  and remote folders and individual files) has an **enabled toggle
+  in Settings, default ON**, persisted with the pick (sources saved
+  before this requirement decode as enabled). The Settings row
+  shows name, Folder/File, the drive-relative path for remote
+  picks, the file count from the current index, the toggle, and
+  Remove. **Turning a source off** stops scanning it and drops its
+  locations from the managed set on refresh — only-that-side
+  entries disappear, Synced entries become one-sided (Remote for a
+  local pick, Local for a remote pick), nothing is marked Missing
+  and no file is deleted; the pick is remembered, so turning it
+  back on rescans and re-attaches (hash/name+size+time). Remove
+  still forgets the pick entirely. Built-in MyDataPond folders
+  stay always-managed; Photos keeps its own toggle (REQ-MI-10).
+  (Toggle/reconcile/count unit-tested.)

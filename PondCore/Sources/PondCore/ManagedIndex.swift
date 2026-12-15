@@ -1,6 +1,6 @@
 import Foundation
 
-/// REQ-MI-1...REQ-MI-9: the managed-files index.
+/// REQ-MI-1...REQ-MI-11: the managed-files index.
 ///
 /// One logical file has at most two copies: one local (iPhone) and one
 /// remote (managed USB drive). Existing files are indexed in place; a
@@ -481,6 +481,12 @@ public enum PondManagedIndex {
     ///   belonging to a removed source are dropped (stop managing);
     ///   entries left with no location at all are dropped. Managed
     ///   folder locations are always active.
+    /// - `disabledSourceIDs`: picked sources whose Settings toggle
+    ///   is off (REQ-MI-11). Their locations are dropped exactly
+    ///   like a removed source's — only-that-side entries disappear,
+    ///   Synced entries become one-sided, nothing is marked Missing
+    ///   and no file is deleted — but the source itself stays
+    ///   configured, so turning it back on rescans and re-attaches.
     /// - `photosManaged`: the Settings "Manage Photos" toggle
     ///   (REQ-MI-10). False drops every Photos location (Photos-only
     ///   entries disappear, Synced entries become Remote; no photo
@@ -500,6 +506,7 @@ public enum PondManagedIndex {
         scannedRemote: [PondScannedFile],
         remoteScanned: Bool,
         activeSourceIDs: Set<String>,
+        disabledSourceIDs: Set<String> = [],
         photosManaged: Bool = true,
         photosScanned: Bool = true,
         now: Date
@@ -507,11 +514,15 @@ public enum PondManagedIndex {
         var result = entries.compactMap { entry -> PondManagedEntry? in
             var entry = entry
             if let local = entry.local,
-               !isActive(local, activeSourceIDs: activeSourceIDs, photosManaged: photosManaged) {
+               !isActive(local, activeSourceIDs: activeSourceIDs,
+                         disabledSourceIDs: disabledSourceIDs,
+                         photosManaged: photosManaged) {
                 entry.local = nil
             }
             if let remote = entry.remote,
-               !isActive(remote, activeSourceIDs: activeSourceIDs, photosManaged: photosManaged) {
+               !isActive(remote, activeSourceIDs: activeSourceIDs,
+                         disabledSourceIDs: disabledSourceIDs,
+                         photosManaged: photosManaged) {
                 entry.remote = nil
             }
             return (entry.local == nil && entry.remote == nil) ? nil : entry
@@ -546,6 +557,7 @@ public enum PondManagedIndex {
     private static func isActive(
         _ location: PondManagedLocation,
         activeSourceIDs: Set<String>,
+        disabledSourceIDs: Set<String>,
         photosManaged: Bool
     ) -> Bool {
         // REQ-MI-10: a Photos location's sourceID is the asset's
@@ -553,7 +565,23 @@ public enum PondManagedIndex {
         // decides whether it stays managed.
         if location.kind == .photos { return photosManaged }
         guard let sourceID = location.sourceID else { return true }
+        // REQ-MI-11: a toggled-off source drops its locations even
+        // though it is still configured (still in activeSourceIDs).
+        if disabledSourceIDs.contains(sourceID) { return false }
         return activeSourceIDs.contains(sourceID)
+    }
+
+    /// REQ-MI-11: how many index entries a picked source accounts
+    /// for (either copy's `sourceID` matches), for the Settings
+    /// row. A disabled source's locations are dropped on refresh,
+    /// so its count reads 0 while off.
+    public static func sourceFileCount(
+        _ entries: [PondManagedEntry],
+        sourceID: String
+    ) -> Int {
+        entries.filter {
+            $0.local?.sourceID == sourceID || $0.remote?.sourceID == sourceID
+        }.count
     }
 
     private static func apply(

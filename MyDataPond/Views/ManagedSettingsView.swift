@@ -2,13 +2,14 @@ import SwiftUI
 import Photos
 import PondCore
 
-/// Managed folders/files configuration (REQ-MI-5, REQ-MI-10): the
-/// built-in MyDataPond folders are always managed, Photos is a
-/// built-in local source with a toggle (default on); user-picked
-/// local/remote
-/// folders and individual files can be added and removed. Only the
+/// Managed folders/files configuration (REQ-MI-5, REQ-MI-10,
+/// REQ-MI-11): the built-in MyDataPond folders are always managed,
+/// Photos is a built-in local source with a toggle (default on);
+/// user-picked local/remote folders and individual files can be
+/// added, toggled off/on (default on), and removed. Only the
 /// currently connected drive is shown — never disconnected drives.
-/// Removing a source stops managing it; files are not deleted.
+/// Toggling off or removing a source stops managing it; files are
+/// not deleted.
 struct ManagedSettingsView: View {
     @EnvironmentObject private var store: ManagedIndexStore
 
@@ -58,7 +59,7 @@ struct ManagedSettingsView: View {
             } header: {
                 Text("iPhone")
             } footer: {
-                Text("Photos and picked folders/files are indexed in place — they are not copied into MyDataPond. Turning Photos off or removing a pick stops managing it; nothing is deleted, and files already on the drive become Remote.")
+                Text("Photos and picked folders/files are indexed in place — they are not copied into MyDataPond. Turning a source off or removing a pick stops managing it; nothing is deleted, and files already on the drive become Remote. Turning it back on rescans it.")
             }
 
             Section {
@@ -83,7 +84,7 @@ struct ManagedSettingsView: View {
             } header: {
                 Text("USB Drive")
             } footer: {
-                Text("Only the connected drive is shown. Its index lives in the hidden .my-data-pond folder; picked files stay in their original place on the drive.")
+                Text("Only the connected drive is shown. Its index lives in the hidden .my-data-pond folder; picked files stay in their original place on the drive. Turning a pick off stops managing it without deleting anything.")
             }
         }
         .onAppear { store.refreshPhotosAuthorization() }
@@ -160,19 +161,27 @@ struct ManagedSettingsView: View {
         }
     }
 
+    /// REQ-MI-11: each picked source gets a toggle (default on),
+    /// like Photos. Off drops its entries from Managed Files
+    /// without deleting files or forgetting the pick; Remove
+    /// forgets the pick entirely.
     private func sourceRow(_ source: PickedSource) -> some View {
         HStack {
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(source.displayName)
-                    Text(source.isDirectory ? "Folder" : "File")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+            Toggle(isOn: Binding(
+                get: { source.enabled },
+                set: { store.setSourceEnabled(id: source.id, on: $0) }
+            )) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.displayName)
+                        Text(sourceDetail(source))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: source.isDirectory ? "folder" : "doc")
                 }
-            } icon: {
-                Image(systemName: source.isDirectory ? "folder" : "doc")
             }
-            Spacer()
             Button(role: .destructive) {
                 store.removeSource(id: source.id)
             } label: {
@@ -180,6 +189,21 @@ struct ManagedSettingsView: View {
             }
             .buttonStyle(.bordered)
         }
+    }
+
+    private func sourceDetail(_ source: PickedSource) -> String {
+        let kind = source.isDirectory ? "Folder" : "File"
+        guard source.enabled else {
+            return "\(kind) · Off — not in Managed Files"
+        }
+        let count = store.fileCount(for: source)
+        let files = count == 1 ? "1 file" : "\(count) files"
+        // Remote picks know their drive-relative path; show it
+        // when it says more than the name alone.
+        if let path = source.relativePath, path != source.displayName {
+            return "\(kind) · \(files) · \(path)"
+        }
+        return "\(kind) · \(files)"
     }
 
     @ViewBuilder

@@ -18,9 +18,55 @@ struct PickedSource: Codable, Equatable, Sendable, Identifiable {
     var relativePath: String?
     /// Remote picks only: which drive this belongs to.
     var driveIdentityKey: String?
+    /// REQ-MI-11: Settings toggle, default ON. Off = not scanned,
+    /// its entries drop from the managed set (files untouched);
+    /// the pick itself is remembered for turning back on.
+    var enabled: Bool
+
+    init(
+        id: String,
+        side: PondManagedSide,
+        isDirectory: Bool,
+        displayName: String,
+        bookmark: Data?,
+        relativePath: String?,
+        driveIdentityKey: String?,
+        enabled: Bool = true
+    ) {
+        self.id = id
+        self.side = side
+        self.isDirectory = isDirectory
+        self.displayName = displayName
+        self.bookmark = bookmark
+        self.relativePath = relativePath
+        self.driveIdentityKey = driveIdentityKey
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, side, isDirectory, displayName
+        case bookmark, relativePath, driveIdentityKey, enabled
+    }
+
+    /// Backward compatible: sources saved before REQ-MI-11 have no
+    /// `enabled` field and decode as enabled.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        side = try container.decode(PondManagedSide.self, forKey: .side)
+        isDirectory = try container.decode(Bool.self, forKey: .isDirectory)
+        displayName = try container.decode(String.self, forKey: .displayName)
+        bookmark = try container.decodeIfPresent(Data.self, forKey: .bookmark)
+        relativePath = try container.decodeIfPresent(
+            String.self, forKey: .relativePath)
+        driveIdentityKey = try container.decodeIfPresent(
+            String.self, forKey: .driveIdentityKey)
+        enabled = try container.decodeIfPresent(
+            Bool.self, forKey: .enabled) ?? true
+    }
 }
 
-/// Owns the managed-files index (REQ-MI-1...REQ-MI-10): scanning the
+/// Owns the managed-files index (REQ-MI-1...REQ-MI-11): scanning the
 /// managed set, reconciling the local + drive indexes, Copy/Move
 /// to Drive and Bring Back, and the picked-source configuration. Pure logic lives in
 /// PondCore (`PondManagedIndex`); this class is file-system glue.
@@ -172,9 +218,13 @@ final class ManagedIndexStore: ObservableObject {
             localRoot: driveStore.localRoot,
             driveRoot: (info?.isManaged ?? false) ? info?.root : nil,
             driveName: info?.name ?? "Drive",
-            localSources: visibleSources(side: .local),
-            remoteSources: remoteSources,
+            // REQ-MI-11: only enabled picks are scanned; disabled
+            // ones are passed separately so reconcile drops their
+            // locations (not Missing) while they stay configured.
+            localSources: visibleSources(side: .local).filter(\.enabled),
+            remoteSources: remoteSources.filter(\.enabled),
             activeSourceIDs: Set(sources.map(\.id)),
+            disabledSourceIDs: Set(sources.filter { !$0.enabled }.map(\.id)),
             photosFiles: photosFiles,
             photosManaged: managePhotos,
             photosScanned: photosScanned,
@@ -541,6 +591,27 @@ final class ManagedIndexStore: ObservableObject {
         Task { await refresh() }
     }
 
+    /// REQ-MI-11: Settings toggle for one picked source. Off stops
+    /// scanning it and drops its entries from the managed set on
+    /// the next refresh (Synced entries become one-sided); files
+    /// are never deleted and the pick is remembered. On rescans
+    /// and re-attaches.
+    func setSourceEnabled(id: String, on: Bool) {
+        guard let index = sources.firstIndex(where: { $0.id == id }),
+              sources[index].enabled != on
+        else { return }
+        sources[index].enabled = on
+        saveSources()
+        Task { await refresh() }
+    }
+
+    /// REQ-MI-11: files this source currently accounts for in the
+    /// index, for its Settings row (0 while toggled off, since its
+    /// locations are dropped on refresh).
+    func fileCount(for source: PickedSource) -> Int {
+        PondManagedIndex.sourceFileCount(entries, sourceID: source.id)
+    }
+
     /// Stop managing a picked source. Files are not deleted.
     func removeSource(id: String) {
         sources.removeAll { $0.id == id }
@@ -661,6 +732,7 @@ private struct ScanInput: Sendable {
     var localSources: [PickedSource]
     var remoteSources: [PickedSource]
     var activeSourceIDs: Set<String>
+    var disabledSourceIDs: Set<String>
     var photosFiles: [PondScannedFile]
     var photosManaged: Bool
     var photosScanned: Bool
@@ -744,6 +816,7 @@ extension ManagedIndexStore {
             scannedRemote: scannedRemote,
             remoteScanned: input.driveRoot != nil,
             activeSourceIDs: input.activeSourceIDs,
+            disabledSourceIDs: input.disabledSourceIDs,
             photosManaged: input.photosManaged,
             photosScanned: input.photosScanned,
             now: input.now)

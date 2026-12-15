@@ -40,7 +40,8 @@ NTFS drives do not mount on iPhone.
 - Managed Files: a versioned index (on the iPhone and in the drive's
   `.my-data-pond/index.json`) of Photos (built-in source, can be
   turned off in settings), the MyDataPond folders, plus folders
-  and files you pick, showing Local / Remote / Synced / Missing
+  and files you pick (each can be turned off/on in settings
+  without deleting anything), showing Local / Remote / Synced / Missing
   status with keyword search, sorting (long-press a sort button to
   filter that column: name substring, type, created date/range,
   size range, status, location), Load More paging, and
