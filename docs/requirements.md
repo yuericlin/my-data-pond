@@ -140,7 +140,7 @@ authorization answer and the library is read through PhotoKit.
   drive's `MyDataPond/`) plus user-picked remembered local/remote
   files and folders. Each entry stores identity (stable ID), name,
   size, created/modified times, type, SHA-256 when computed (lazily,
-  when push/pull makes a copy — scanning does not hash), local
+  when a copy/move/bring-back is made — scanning does not hash), local
   and/or remote location, and indexed/updated timestamps. Existing
   files are indexed in place: an original is never copied into its
   own side's managed folder.
@@ -154,14 +154,28 @@ authorization answer and the library is read through PhotoKit.
   horizontal slide/tap bar (Name · Time · Type · Size · Status ·
   Location); tapping the active field flips direction.
   (Filter/sort/paging unit-tested.)
-- **REQ-MI-4** Push/Pull, two copies max: one file has at most one
-  local and one remote copy. **Push** (Local → drive) and **Pull**
-  (Remote → iPhone) are offered only when the other copy does not
-  exist; Synced and Missing files can do neither. The new copy
-  lands only in the other side's managed folder (`MyDataPond/<name>`,
-  unique-named on collision); the original stays in place. After a
-  transfer the status is Synced and both indexes are updated.
-  (Eligibility unit-tested.)
+- **REQ-MI-4** Copy / Move / Bring Back, two copies max: one file
+  has at most one local and one remote copy. **Copy to Drive**
+  (Local only) copies into the drive's `MyDataPond/` folder, the
+  iPhone original stays, status becomes Synced. **Move to Drive**
+  (Local or Synced) ends Remote: a Local file is copied to the
+  drive's `MyDataPond/` folder and its iPhone original is deleted
+  only after the drive copy is verified (size, and SHA-256 when
+  known); a Synced file's iPhone copy is deleted after its drive
+  copy is verified. Move always asks for confirmation first,
+  stating how many files will be removed from the iPhone; if the
+  iPhone copy cannot be removed after copying, the file is Synced
+  and the summary says so — nothing is lost. After a Move the
+  entry's local location is cleared, so rescans keep it Remote
+  (not Missing). **Bring Back from Drive** (Remote only) copies
+  into the iPhone `MyDataPond/` folder, the drive copy stays,
+  status becomes Synced. Remote/Missing files cannot copy or
+  move; Local/Synced/Missing cannot be brought back. New copies
+  land only in the other side's managed folder
+  (`MyDataPond/<name>`, unique-named on collision); originals are
+  never copied into their own side's managed folder. Both indexes
+  are updated after every action. (Eligibility and
+  move-then-reconcile unit-tested.)
 - **REQ-MI-5** Settings: a gear page configures local and remote
   folders and individual files (add via document picker, remove =
   stop managing, files are not deleted). The built-in MyDataPond
@@ -180,8 +194,10 @@ authorization answer and the library is read through PhotoKit.
   Look from the row's context menu.
 - **REQ-MI-8** Multi-selection: rows toggle a checkmark, with a
   selection count and Clear. **Select All selects every currently
-  filtered file, not just the visible 100.** Batch Push/Pull act on
-  the whole selection, show the eligible count ("Push 12"), skip
-  ineligible selections (Synced/Remote/Missing for Push;
-  Synced/Local/Missing for Pull), and report a summary including
-  skipped and failed files. (Eligibility filtering unit-tested.)
+  filtered file, not just the visible 100.** Batch Copy to Drive /
+  Move to Drive / Bring Back act on the whole selection, show the
+  eligible count ("Copy to Drive 12"), skip ineligible selections
+  (Synced/Remote/Missing for Copy; Remote/Missing for Move;
+  Local/Synced/Missing for Bring Back), and report a summary
+  including skipped, partial (copied but iPhone copy not removed),
+  and failed files. (Eligibility filtering unit-tested.)

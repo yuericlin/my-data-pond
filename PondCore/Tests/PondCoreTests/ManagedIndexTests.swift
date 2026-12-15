@@ -47,18 +47,46 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(PondManagedStatus.synced.label, "Synced")
     }
 
-    // REQ-MI-4: two-copy rule — push only Local, pull only Remote.
+    // REQ-MI-4: Copy to Drive only Local, Bring Back only Remote,
+    // Move to Drive Local or Synced (present local copy).
     func testREQ_MI_4_twoCopyRule() {
         let here = location(path: "cat.jpg")
-        XCTAssertTrue(entry(local: here).canPush)
-        XCTAssertFalse(entry(local: here).canPull)
-        XCTAssertTrue(entry(remote: here).canPull)
-        XCTAssertFalse(entry(remote: here).canPush)
-        XCTAssertFalse(entry(local: here, remote: here).canPush)
-        XCTAssertFalse(entry(local: here, remote: here).canPull)
+        XCTAssertTrue(entry(local: here).canCopyToDrive)
+        XCTAssertTrue(entry(local: here).canMoveToDrive)
+        XCTAssertFalse(entry(local: here).canBringBack)
+        XCTAssertTrue(entry(remote: here).canBringBack)
+        XCTAssertFalse(entry(remote: here).canCopyToDrive)
+        XCTAssertFalse(entry(remote: here).canMoveToDrive)
+        // Synced: no copy either way, but Move (delete local) is allowed.
+        XCTAssertFalse(entry(local: here, remote: here).canCopyToDrive)
+        XCTAssertTrue(entry(local: here, remote: here).canMoveToDrive)
+        XCTAssertFalse(entry(local: here, remote: here).canBringBack)
         let gone = location(path: "cat.jpg", present: false)
-        XCTAssertFalse(entry(local: gone).canPush)
-        XCTAssertFalse(entry(remote: gone).canPull)
+        XCTAssertFalse(entry(local: gone).canCopyToDrive)
+        XCTAssertFalse(entry(local: gone).canMoveToDrive)
+        XCTAssertFalse(entry(remote: gone).canBringBack)
+        // Local present, remote copy vanished: still movable.
+        XCTAssertTrue(entry(local: here, remote: gone).canMoveToDrive)
+        // Local vanished, remote present: Remote, bring back only.
+        XCTAssertFalse(entry(local: gone, remote: here).canMoveToDrive)
+        XCTAssertTrue(entry(local: gone, remote: here).canBringBack)
+    }
+
+    // REQ-MI-4: after Move to Drive the local location is cleared
+    // (nil, not not-present), so a rescan that no longer finds the
+    // local file keeps the entry Remote — not Missing, not revived.
+    func testREQ_MI_4_moveLeavesRemoteAfterReconcile() {
+        let here = location(path: "cat.jpg")
+        let moved = entry(id: "m", local: nil, remote: here)
+        let scannedRemote = [PondScannedFile(
+            side: .remote, location: here, name: "cat.jpg", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "jpg")]
+        let result = PondManagedIndex.reconcile(
+            entries: [moved], scannedLocal: [], scannedRemote: scannedRemote,
+            remoteScanned: true, activeSourceIDs: [], now: now)
+        XCTAssertEqual(result.count, 1)
+        XCTAssertEqual(result.first?.status, .remote)
+        XCTAssertNil(result.first?.local)
     }
 
     // REQ-MI-1: index JSON round-trip carries the version.
@@ -207,7 +235,7 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(PondManagedIndex.sorted(all, by: .location, ascending: true).first?.id, "b")
     }
 
-    // REQ-MI-8: batch Push/Pull act only on eligible selections.
+    // REQ-MI-8: batch Copy/Move/Bring Back act only on eligible selections.
     func testREQ_MI_8_selectionEligibility() {
         let here = location(path: "x")
         let gone = location(path: "x", present: false)
@@ -218,12 +246,17 @@ final class ManagedIndexTests: XCTestCase {
         let all = [localOnly, remoteOnly, synced, missing]
         let selected: Set<String> = ["l", "r", "s", "m"]
         XCTAssertEqual(
-            PondManagedIndex.pushEligible(all, selectedIDs: selected).map(\.id), ["l"])
+            PondManagedIndex.copyToDriveEligible(all, selectedIDs: selected).map(\.id), ["l"])
+        // Move includes the Synced entry; Remote/Missing are skipped.
         XCTAssertEqual(
-            PondManagedIndex.pullEligible(all, selectedIDs: selected).map(\.id), ["r"])
+            PondManagedIndex.moveToDriveEligible(all, selectedIDs: selected).map(\.id), ["l", "s"])
         XCTAssertEqual(
-            PondManagedIndex.pushEligible(all, selectedIDs: []).count, 0)
+            PondManagedIndex.bringBackEligible(all, selectedIDs: selected).map(\.id), ["r"])
         XCTAssertEqual(
-            PondManagedIndex.pullEligible(all, selectedIDs: ["l", "s"]).count, 0)
+            PondManagedIndex.copyToDriveEligible(all, selectedIDs: []).count, 0)
+        XCTAssertEqual(
+            PondManagedIndex.moveToDriveEligible(all, selectedIDs: ["r", "m"]).count, 0)
+        XCTAssertEqual(
+            PondManagedIndex.bringBackEligible(all, selectedIDs: ["l", "s"]).count, 0)
     }
 }

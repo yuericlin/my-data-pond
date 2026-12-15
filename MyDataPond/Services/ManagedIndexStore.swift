@@ -20,8 +20,8 @@ struct PickedSource: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// Owns the managed-files index (REQ-MI-1...REQ-MI-8): scanning the
-/// managed set, reconciling the local + drive indexes, push/pull
-/// copies, and the picked-source configuration. Pure logic lives in
+/// managed set, reconciling the local + drive indexes, Copy/Move
+/// to Drive and Bring Back, and the picked-source configuration. Pure logic lives in
 /// PondCore (`PondManagedIndex`); this class is file-system glue.
 /// Blocking work runs in detached tasks; published state is main-actor.
 @MainActor
@@ -116,46 +116,67 @@ final class ManagedIndexStore: ObservableObject {
             now: Date())
     }
 
-    // MARK: - Push / Pull (REQ-MI-4, REQ-MI-8)
+    // MARK: - Copy / Move to Drive, Bring Back (REQ-MI-4, REQ-MI-8)
 
-    /// Batch push: only Local-status selections are pushed; the rest
-    /// are skipped and counted in the summary. Each new copy lands in
-    /// the drive's `MyDataPond/` folder; originals stay in place.
-    func push(selectedIDs: Set<String>) async {
-        await transfer(selectedIDs: selectedIDs, direction: .push)
+    /// Copy to Drive: only Local selections; each copy lands in the
+    /// drive's `MyDataPond/` folder, the local original stays, and
+    /// the file becomes Synced. Ineligible selections are skipped
+    /// and counted in the summary.
+    func copyToDrive(selectedIDs: Set<String>) async {
+        await transfer(selectedIDs: selectedIDs, action: .copyToDrive)
     }
 
-    /// Batch pull: mirror of push, only Remote selections, copies
-    /// land in the iPhone `MyDataPond/` folder.
-    func pull(selectedIDs: Set<String>) async {
-        await transfer(selectedIDs: selectedIDs, direction: .pull)
+    /// Move to Drive: Local selections are copied to the drive's
+    /// `MyDataPond/` folder and the local original is deleted only
+    /// after the copy is verified; Synced selections just have
+    /// their local copy deleted. Either way the file ends Remote.
+    /// Callers confirm with the user first (files leave the iPhone).
+    func moveToDrive(selectedIDs: Set<String>) async {
+        await transfer(selectedIDs: selectedIDs, action: .moveToDrive)
     }
 
+    /// Bring Back from Drive: only Remote selections; copies land
+    /// in the iPhone `MyDataPond/` folder, the drive copy stays,
+    /// and the file becomes Synced.
+    func bringBack(selectedIDs: Set<String>) async {
+        await transfer(selectedIDs: selectedIDs, action: .bringBack)
+    }
 
-    private func transfer(selectedIDs: Set<String>, direction: ManagedTransferDirection) async {
+    private func transfer(selectedIDs: Set<String>, action: ManagedTransferAction) async {
         guard !isBusy else { return }
-        let eligible = direction == .push
-            ? PondManagedIndex.pushEligible(entries, selectedIDs: selectedIDs)
-            : PondManagedIndex.pullEligible(entries, selectedIDs: selectedIDs)
+        let eligible: [PondManagedEntry]
+        switch action {
+        case .copyToDrive:
+            eligible = PondManagedIndex.copyToDriveEligible(entries, selectedIDs: selectedIDs)
+        case .moveToDrive:
+            eligible = PondManagedIndex.moveToDriveEligible(entries, selectedIDs: selectedIDs)
+        case .bringBack:
+            eligible = PondManagedIndex.bringBackEligible(entries, selectedIDs: selectedIDs)
+        }
         let skipped = selectedIDs.count - eligible.count
         guard !eligible.isEmpty else {
-            summaryMessage = direction == .push
-                ? "Nothing to push: only Local files can be pushed."
-                : "Nothing to pull: only Remote files can be pulled."
+            switch action {
+            case .copyToDrive:
+                summaryMessage = "Nothing to copy: only Local files can be copied to the drive."
+            case .moveToDrive:
+                summaryMessage = "Nothing to move: only Local or Synced files can be moved to the drive."
+            case .bringBack:
+                summaryMessage = "Nothing to bring back: only Remote files can be brought back."
+            }
             return
         }
-        if direction == .push && !isDriveManaged {
-            errorMessage = "Connect a managed drive to push files to it."
+        if action != .bringBack && !isDriveManaged {
+            errorMessage = "Connect a managed drive first."
             return
         }
-        if direction == .pull && !isDriveConnected {
-            errorMessage = "Connect the drive to pull files from it."
+        if action == .bringBack && !isDriveConnected {
+            errorMessage = "Connect the drive to bring files back from it."
             return
         }
         isBusy = true
         let input = TransferInput(
             entries: eligible,
-            direction: direction,
+            action: action,
             localRoot: driveStore.localRoot,
             driveRoot: connectedInfo?.root,
             localSources: visibleSources(side: .local))
@@ -164,12 +185,21 @@ final class ManagedIndexStore: ObservableObject {
         }.value
 
         // Fold results back into the index and persist both copies.
+        // A completed Move clears the local location entirely (nil,
+        // not not-present): the entry is Remote, and a rescan that
+        // no longer finds the local file must not mark it Missing
+        // or resurrect it (REQ-MI-4).
         var updated = entries
         for success in outcome.successes {
             guard let index = updated.firstIndex(where: { $0.id == success.entryID }) else { continue }
-            updated[index].setLocation(
-                success.location,
-                on: direction == .push ? .remote : .local)
+            if let location = success.location {
+                updated[index].setLocation(
+                    location,
+                    on: action == .bringBack ? .local : .remote)
+            }
+            if success.clearLocal {
+                updated[index].local = nil
+            }
             if let hash = success.sha256 {
                 updated[index].sha256 = hash
             }
@@ -178,10 +208,30 @@ final class ManagedIndexStore: ObservableObject {
         entries = updated
         persistIndexes()
 
-        let verb = direction == .push ? "Pushed" : "Pulled"
-        var parts = ["\(verb) \(outcome.successes.count) of \(eligible.count) file(s)."]
+        let verb: String
+        switch action {
+        case .copyToDrive: verb = "Copied to drive"
+        case .moveToDrive: verb = "Moved to drive"
+        case .bringBack: verb = "Brought back"
+        }
+        let completed = outcome.successes.filter { $0.partialNote == nil }.count
+        var parts = ["\(verb) \(completed) of \(eligible.count) file(s)."]
+        let partials = outcome.successes.compactMap { success in
+            success.partialNote.map { "\(success.name): \($0)" }
+        }
+        if !partials.isEmpty {
+            parts.append(
+                "\(partials.count) copied to the drive but the iPhone copy could not be removed (now Synced, nothing lost):\n"
+                    + partials.joined(separator: "\n"))
+        }
         if skipped > 0 {
-            parts.append("Skipped \(skipped) selected file(s) that were not \(direction == .push ? "Local" : "Remote").")
+            let eligibleKind: String
+            switch action {
+            case .copyToDrive: eligibleKind = "Local"
+            case .moveToDrive: eligibleKind = "Local or Synced"
+            case .bringBack: eligibleKind = "Remote"
+            }
+            parts.append("Skipped \(skipped) selected file(s) that were not \(eligibleKind).")
         }
         if !outcome.failures.isEmpty {
             let details = outcome.failures
@@ -380,9 +430,10 @@ final class ManagedIndexStore: ObservableObject {
 
 // MARK: - Background work (nonisolated, Sendable inputs/outputs)
 
-fileprivate enum ManagedTransferDirection: Sendable {
-    case push
-    case pull
+fileprivate enum ManagedTransferAction: Sendable {
+    case copyToDrive
+    case moveToDrive
+    case bringBack
 }
 
 private struct ScanInput: Sendable {
@@ -404,7 +455,7 @@ private struct ScanOutcome: Sendable {
 
 private struct TransferInput: Sendable {
     var entries: [PondManagedEntry]
-    var direction: ManagedTransferDirection
+    var action: ManagedTransferAction
     var localRoot: URL
     var driveRoot: URL?
     var localSources: [PickedSource]
@@ -412,8 +463,17 @@ private struct TransferInput: Sendable {
 
 private struct TransferSuccess: Sendable {
     var entryID: String
-    var location: PondManagedLocation
+    var name: String
+    /// New location on the destination side; nil for a Synced Move,
+    /// whose remote location is already recorded.
+    var location: PondManagedLocation?
+    /// True when a Move deleted the local copy; the caller clears
+    /// the entry's local location.
+    var clearLocal: Bool
     var sha256: String?
+    /// Set when a Move copied successfully but the local copy could
+    /// not be removed: the file is Synced, nothing is lost.
+    var partialNote: String?
 }
 
 private struct TransferFailure: Sendable {
@@ -645,11 +705,11 @@ extension ManagedIndexStore {
         var successes: [TransferSuccess] = []
         var failures: [TransferFailure] = []
         let destinationFolder: URL?
-        switch input.direction {
-        case .push:
+        switch input.action {
+        case .copyToDrive, .moveToDrive:
             destinationFolder = input.driveRoot?
                 .appendingPathComponent("MyDataPond", isDirectory: true)
-        case .pull:
+        case .bringBack:
             destinationFolder = input.localRoot
         }
         guard let destinationFolder else {
@@ -664,27 +724,8 @@ extension ManagedIndexStore {
 
         for entry in input.entries {
             do {
-                let (sourceURL, accessing) = try sourceURL(
-                    for: entry, direction: input.direction, input: input)
-                defer {
-                    if let accessing { accessing.stopAccessingSecurityScopedResource() }
-                }
-                // REQ-MI-4: the new copy goes only into the other
-                // side's managed folder, unique-named on collision.
-                let existing = Set(
-                    ((try? FileManager.default.contentsOfDirectory(atPath: destinationFolder.path)) ?? []))
-                let unique = PondNaming.uniqueName(
-                    for: entry.name, isDirectory: false, existing: existing)
-                let destination = destinationFolder.appendingPathComponent(unique)
-                try FileManager.default.copyItem(at: sourceURL, to: destination)
-                // Hash lazily at copy time (REQ-MI-2).
-                let hash = sha256Hex(of: sourceURL)
-                successes.append(TransferSuccess(
-                    entryID: entry.id,
-                    location: PondManagedLocation(
-                        kind: .managedFolder, rootName: "MyDataPond",
-                        relativePath: unique),
-                    sha256: hash))
+                successes.append(try performTransfer(
+                    entry, input: input, destinationFolder: destinationFolder))
             } catch {
                 failures.append(TransferFailure(
                     name: entry.name, message: error.localizedDescription))
@@ -693,15 +734,120 @@ extension ManagedIndexStore {
         return TransferOutcome(successes: successes, failures: failures)
     }
 
+    /// One file's Copy / Move / Bring Back (REQ-MI-4). A Move
+    /// deletes the local copy only after the drive copy is verified
+    /// (size, and SHA-256 when known/computable); if that delete
+    /// fails, the result is a partial success — Synced, not lost.
+    fileprivate nonisolated static func performTransfer(
+        _ entry: PondManagedEntry,
+        input: TransferInput,
+        destinationFolder: URL
+    ) throws -> TransferSuccess {
+        // Synced Move: the drive copy already exists. Verify it is
+        // really there (and matches) before deleting the local copy.
+        if input.action == .moveToDrive && entry.status == .synced {
+            let (remoteURL, remoteAccessing) = try sourceURL(
+                for: entry, action: .bringBack, input: input)
+            defer {
+                if let remoteAccessing { remoteAccessing.stopAccessingSecurityScopedResource() }
+            }
+            try verifyCopy(at: remoteURL, entry: entry)
+            let (localURL, localAccessing) = try sourceURL(
+                for: entry, action: .copyToDrive, input: input)
+            defer {
+                if let localAccessing { localAccessing.stopAccessingSecurityScopedResource() }
+            }
+            try FileManager.default.removeItem(at: localURL)
+            return TransferSuccess(
+                entryID: entry.id, name: entry.name, location: nil,
+                clearLocal: true, sha256: entry.sha256, partialNote: nil)
+        }
+
+        let (sourceURL, accessing) = try sourceURL(
+            for: entry, action: input.action, input: input)
+        defer {
+            if let accessing { accessing.stopAccessingSecurityScopedResource() }
+        }
+        // REQ-MI-4: the new copy goes only into the other side's
+        // managed folder, unique-named on collision.
+        let existing = Set(
+            ((try? FileManager.default.contentsOfDirectory(atPath: destinationFolder.path)) ?? []))
+        let unique = PondNaming.uniqueName(
+            for: entry.name, isDirectory: false, existing: existing)
+        let destination = destinationFolder.appendingPathComponent(unique)
+        try FileManager.default.copyItem(at: sourceURL, to: destination)
+        // Hash lazily at copy time (REQ-MI-2).
+        let hash = sha256Hex(of: sourceURL)
+        let location = PondManagedLocation(
+            kind: .managedFolder, rootName: "MyDataPond",
+            relativePath: unique)
+
+        guard input.action == .moveToDrive else {
+            return TransferSuccess(
+                entryID: entry.id, name: entry.name, location: location,
+                clearLocal: false, sha256: hash, partialNote: nil)
+        }
+        // Move (was Local): delete the local original only after
+        // the drive copy verifies against it.
+        do {
+            try verifyCopy(at: destination, entry: entry, expectedHash: hash)
+        } catch {
+            return TransferSuccess(
+                entryID: entry.id, name: entry.name, location: location,
+                clearLocal: false, sha256: hash,
+                partialNote: "drive copy could not be verified (\(error.localizedDescription)), so the iPhone copy was kept")
+        }
+        do {
+            try FileManager.default.removeItem(at: sourceURL)
+        } catch {
+            return TransferSuccess(
+                entryID: entry.id, name: entry.name, location: location,
+                clearLocal: false, sha256: hash,
+                partialNote: error.localizedDescription)
+        }
+        return TransferSuccess(
+            entryID: entry.id, name: entry.name, location: location,
+            clearLocal: true, sha256: hash, partialNote: nil)
+    }
+
+    /// A copy is trustworthy when it exists, its size matches the
+    /// entry, and its SHA-256 matches when a hash is known. Throws
+    /// a plain-language error otherwise; callers must not delete
+    /// the other copy when this throws.
+    fileprivate nonisolated static func verifyCopy(
+        at url: URL,
+        entry: PondManagedEntry,
+        expectedHash: String? = nil
+    ) throws {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+        guard let values, !(values.isDirectory ?? false),
+              let size = values.fileSize
+        else {
+            throw PondError.message("the drive copy was not found")
+        }
+        guard Int64(size) == entry.size else {
+            throw PondError.message(
+                "the drive copy is \(size) bytes, expected \(entry.size)")
+        }
+        if let expected = expectedHash ?? entry.sha256 {
+            guard let actual = sha256Hex(of: url), actual == expected else {
+                throw PondError.message("the drive copy's checksum does not match")
+            }
+        }
+    }
+
+    /// The present copy an action reads from: local for Copy/Move
+    /// to Drive, remote for Bring Back (and for verifying a Synced
+    /// Move's existing drive copy).
     fileprivate nonisolated static func sourceURL(
         for entry: PondManagedEntry,
-        direction: ManagedTransferDirection,
+        action: ManagedTransferAction,
         input: TransferInput
     ) throws -> (url: URL, accessing: URL?) {
-        switch direction {
-        case .push:
+        switch action {
+        case .copyToDrive, .moveToDrive:
             guard let location = entry.local else {
-                throw PondError.message("No local copy to push.")
+                throw PondError.message("No local copy on the iPhone.")
             }
             switch location.kind {
             case .managedFolder:
@@ -723,9 +869,9 @@ extension ManagedIndexStore {
                     : root.appendingPathComponent(location.relativePath)
                 return (url, accessing)
             }
-        case .pull:
+        case .bringBack:
             guard let location = entry.remote, let driveRoot = input.driveRoot else {
-                throw PondError.message("No remote copy to pull.")
+                throw PondError.message("No copy on the drive to bring back.")
             }
             switch location.kind {
             case .managedFolder:

@@ -5,7 +5,8 @@ import Foundation
 /// One logical file has at most two copies: one local (iPhone) and one
 /// remote (managed USB drive). Existing files are indexed in place; a
 /// new copy is only ever created in the other side's managed folder
-/// (`MyDataPond/`) when the user pushes or pulls. This file is the pure
+/// (`MyDataPond/`) when the user copies/moves it to the drive or
+/// brings it back. This file is the pure
 /// model + merge/filter/sort/paging logic; the app owns scanning,
 /// hashing, copying, and persistence. Foundation-only (Linux-safe).
 
@@ -97,7 +98,7 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
 
 /// One managed file: identity plus all metadata we can gather
 /// (REQ-MI-1/REQ-MI-2). `sha256` is filled in lazily — when a copy is
-/// made by push/pull — because hashing every file on scan would be
+/// made by a copy/move/bring-back — because hashing every file on scan would be
 /// slow on a large drive.
 public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     public var id: String
@@ -153,11 +154,16 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// REQ-MI-4: two-copy rule. Push is allowed only for a file that
-    /// exists locally and has no remote copy; pull is the mirror.
-    /// Synced and Missing files can do neither.
-    public var canPush: Bool { status == .local }
-    public var canPull: Bool { status == .remote }
+    /// REQ-MI-4: two-copy rule and the three actions.
+    /// - Copy to Drive: Local only (local stays, becomes Synced).
+    /// - Move to Drive: any file with a present local copy — Local
+    ///   (copy to drive, then delete local) or Synced (delete local
+    ///   only) — ending Remote. Remote/Missing cannot move.
+    /// - Bring Back from Drive: Remote only (drive copy stays,
+    ///   becomes Synced).
+    public var canCopyToDrive: Bool { status == .local }
+    public var canMoveToDrive: Bool { localPresent }
+    public var canBringBack: Bool { status == .remote }
 
     /// Display type, e.g. "JPG"; "File" when there is no extension.
     public var typeLabel: String {
@@ -528,21 +534,30 @@ public enum PondManagedIndex {
 
     // MARK: - Multi-selection (REQ-MI-8)
 
-    /// Entries in the selection that a batch Push may act on: only
-    /// Local-status files. Synced/Remote/Missing selections are
-    /// skipped (and reported by the caller).
-    public static func pushEligible(
+    /// Entries in the selection a batch Copy to Drive may act on:
+    /// only Local files. Synced/Remote/Missing are skipped (and
+    /// reported by the caller).
+    public static func copyToDriveEligible(
         _ entries: [PondManagedEntry],
         selectedIDs: Set<String>
     ) -> [PondManagedEntry] {
-        entries.filter { selectedIDs.contains($0.id) && $0.canPush }
+        entries.filter { selectedIDs.contains($0.id) && $0.canCopyToDrive }
     }
 
-    /// Mirror of `pushEligible` for batch Pull: only Remote files.
-    public static func pullEligible(
+    /// Batch Move to Drive: Local and Synced files (present local
+    /// copy). Remote/Missing selections are skipped.
+    public static func moveToDriveEligible(
         _ entries: [PondManagedEntry],
         selectedIDs: Set<String>
     ) -> [PondManagedEntry] {
-        entries.filter { selectedIDs.contains($0.id) && $0.canPull }
+        entries.filter { selectedIDs.contains($0.id) && $0.canMoveToDrive }
+    }
+
+    /// Batch Bring Back from Drive: only Remote files.
+    public static func bringBackEligible(
+        _ entries: [PondManagedEntry],
+        selectedIDs: Set<String>
+    ) -> [PondManagedEntry] {
+        entries.filter { selectedIDs.contains($0.id) && $0.canBringBack }
     }
 }

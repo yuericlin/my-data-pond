@@ -20,7 +20,7 @@ struct HomeView: View {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Managed Files")
-                                Text("All indexed files — Local, Remote, or Synced. Search, select, Push and Pull.")
+                                Text("All indexed files — Local, Remote, or Synced. Search, select, copy, move, or bring back.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }

@@ -3,7 +3,8 @@ import PondCore
 
 /// Managed Files main view (REQ-MI-3, REQ-MI-8): keyword search,
 /// horizontal sort bar, top 100 with Load More, status pills, and
-/// multi-selection with batch Push/Pull.
+/// multi-selection with batch Copy to Drive / Move to Drive /
+/// Bring Back from Drive.
 struct ManagedFilesView: View {
     @EnvironmentObject private var store: ManagedIndexStore
     @Environment(\.scenePhase) private var scenePhase
@@ -15,6 +16,9 @@ struct ManagedFilesView: View {
     @State private var selectedIDs: Set<String> = []
     @State private var previewURL: URL?
     @State private var previewAccessing: URL?
+    /// Selection awaiting Move to Drive confirmation (REQ-MI-4:
+    /// moving removes the iPhone copies, so it always confirms).
+    @State private var pendingMoveIDs: Set<String>?
 
     private var filtered: [PondManagedEntry] {
         PondManagedIndex.sorted(
@@ -27,12 +31,22 @@ struct ManagedFilesView: View {
         PondManagedIndex.page(filtered, limit: limit)
     }
 
-    private var pushCount: Int {
-        PondManagedIndex.pushEligible(store.entries, selectedIDs: selectedIDs).count
+    private var copyCount: Int {
+        PondManagedIndex.copyToDriveEligible(store.entries, selectedIDs: selectedIDs).count
     }
 
-    private var pullCount: Int {
-        PondManagedIndex.pullEligible(store.entries, selectedIDs: selectedIDs).count
+    private var moveCount: Int {
+        PondManagedIndex.moveToDriveEligible(store.entries, selectedIDs: selectedIDs).count
+    }
+
+    private var bringBackCount: Int {
+        PondManagedIndex.bringBackEligible(store.entries, selectedIDs: selectedIDs).count
+    }
+
+    private var pendingMoveCount: Int {
+        guard let pendingMoveIDs else { return 0 }
+        return PondManagedIndex.moveToDriveEligible(
+            store.entries, selectedIDs: pendingMoveIDs).count
     }
 
     var body: some View {
@@ -99,6 +113,21 @@ struct ManagedFilesView: View {
             Button("OK", role: .cancel) { store.errorMessage = nil }
         } message: {
             Text(store.errorMessage ?? "")
+        }
+        .confirmationDialog(
+            "Move to Drive?",
+            isPresented: moveConfirmationBinding,
+            titleVisibility: .visible
+        ) {
+            Button("Move \(pendingMoveCount) File(s) to Drive", role: .destructive) {
+                if let pendingMoveIDs {
+                    Task { await store.moveToDrive(selectedIDs: pendingMoveIDs) }
+                }
+                pendingMoveIDs = nil
+            }
+            Button("Cancel", role: .cancel) { pendingMoveIDs = nil }
+        } message: {
+            Text("\(pendingMoveCount) file(s) will be removed from this iPhone. They will remain on the drive, and you can bring them back later.")
         }
     }
 
@@ -167,8 +196,8 @@ struct ManagedFilesView: View {
     }
 
     /// REQ-MI-8: selection count, Select All (all filtered files,
-    /// not just the visible page), Clear, batch Push/Pull with
-    /// eligible counts.
+    /// not just the visible page), Clear, and the three batch
+    /// actions with eligible counts.
     private var selectionBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -187,24 +216,32 @@ struct ManagedFilesView: View {
             }
             HStack(spacing: 12) {
                 Button {
-                    Task { await store.push(selectedIDs: selectedIDs) }
+                    Task { await store.copyToDrive(selectedIDs: selectedIDs) }
                 } label: {
-                    Label("Push \(pushCount)", systemImage: "arrow.up.circle")
+                    Label("Copy to Drive \(copyCount)", systemImage: "arrow.up.doc")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(pushCount == 0 || store.isBusy || !store.isDriveManaged)
+                .disabled(copyCount == 0 || store.isBusy || !store.isDriveManaged)
 
                 Button {
-                    Task { await store.pull(selectedIDs: selectedIDs) }
+                    Task { await store.bringBack(selectedIDs: selectedIDs) }
                 } label: {
-                    Label("Pull \(pullCount)", systemImage: "arrow.down.circle")
+                    Label("Bring Back \(bringBackCount)", systemImage: "arrow.down.doc")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .disabled(pullCount == 0 || store.isBusy || !store.isDriveConnected)
+                .disabled(bringBackCount == 0 || store.isBusy || !store.isDriveConnected)
             }
-            Text("Push copies Local files to the drive's MyDataPond folder; Pull copies Remote files to the iPhone MyDataPond folder. Synced and Missing files are skipped.")
+            Button(role: .destructive) {
+                pendingMoveIDs = selectedIDs
+            } label: {
+                Label("Move to Drive \(moveCount)", systemImage: "arrow.up.doc.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
+            Text("Copy to Drive copies Local files to the drive's MyDataPond folder; Bring Back copies Remote files to the iPhone MyDataPond folder. Move to Drive also removes the iPhone copy. Ineligible files are skipped.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -223,7 +260,7 @@ struct ManagedFilesView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else if !store.isDriveManaged {
-                Label("This drive is not managed yet. Manage it from Home to push files and keep its index.",
+                Label("This drive is not managed yet. Manage it from Home to copy or move files to it and keep its index.",
                       systemImage: "externaldrive")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -312,19 +349,27 @@ struct ManagedFilesView: View {
 
     @ViewBuilder
     private func menuItems(for entry: PondManagedEntry) -> some View {
-        if entry.canPush {
+        if entry.canCopyToDrive {
             Button {
-                Task { await store.push(selectedIDs: [entry.id]) }
+                Task { await store.copyToDrive(selectedIDs: [entry.id]) }
             } label: {
-                Label("Push to Drive", systemImage: "arrow.up.circle")
+                Label("Copy to Drive", systemImage: "arrow.up.doc")
             }
             .disabled(!store.isDriveManaged || store.isBusy)
         }
-        if entry.canPull {
-            Button {
-                Task { await store.pull(selectedIDs: [entry.id]) }
+        if entry.canMoveToDrive {
+            Button(role: .destructive) {
+                pendingMoveIDs = [entry.id]
             } label: {
-                Label("Pull to iPhone", systemImage: "arrow.down.circle")
+                Label("Move to Drive", systemImage: "arrow.up.doc.fill")
+            }
+            .disabled(!store.isDriveManaged || store.isBusy)
+        }
+        if entry.canBringBack {
+            Button {
+                Task { await store.bringBack(selectedIDs: [entry.id]) }
+            } label: {
+                Label("Bring Back from Drive", systemImage: "arrow.down.doc")
             }
             .disabled(!store.isDriveConnected || store.isBusy)
         }
@@ -372,6 +417,13 @@ struct ManagedFilesView: View {
         Binding(
             get: { store.summaryMessage != nil },
             set: { if !$0 { store.summaryMessage = nil } }
+        )
+    }
+
+    private var moveConfirmationBinding: Binding<Bool> {
+        Binding(
+            get: { pendingMoveIDs != nil },
+            set: { if !$0 { pendingMoveIDs = nil } }
         )
     }
 
