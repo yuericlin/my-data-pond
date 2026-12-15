@@ -31,7 +31,11 @@ enum FileOperations {
             includingPropertiesForKeys: resourceKeys,
             options: [.skipsHiddenFiles]
         )
-        return urls.map { item(for: $0, relativePath: nil) }
+        // REQ-DR-7: never show the managed folder, even on volumes
+        // where dotfiles are not flagged hidden.
+        return urls
+            .filter { !PondManagedDrive.isManagedFolderName($0.lastPathComponent) }
+            .map { item(for: $0, relativePath: nil) }
     }
 
     /// REQ-BR-2: recursive name search under `folder`, capped so a huge
@@ -47,6 +51,10 @@ enum FileOperations {
         var results: [BrowserItem] = []
         let basePath = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
         for case let url as URL in enumerator {
+            if PondManagedDrive.isManagedFolderName(url.lastPathComponent) {
+                enumerator.skipDescendants()
+                continue
+            }
             if PondSearch.matches(name: url.lastPathComponent, query: query) {
                 var relative = url.path
                 if relative.hasPrefix(basePath) {

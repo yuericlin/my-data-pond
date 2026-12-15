@@ -35,6 +35,8 @@ NTFS drives do not mount on iPhone.
   the drive, and save image/video files from the drive back to Photos
 - Import files/folders from the iPhone into the current drive folder
 - Share files through the system share sheet
+- Managed drives: a hidden `.my-data-pond` folder marks a drive as
+  managed by My Data Pond (asked once per drive, never re-asked)
 - Graceful handling when the drive is unplugged
 
 ## Build from source

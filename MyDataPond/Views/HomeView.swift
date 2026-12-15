@@ -63,6 +63,12 @@ struct HomeView: View {
                     }
                 }
             }
+            .alert("Manage this drive with My Data Pond?", isPresented: managePromptBinding) {
+                Button("Manage") { manage() }
+                Button("Not Now", role: .cancel) { driveStore.declineManage() }
+            } message: {
+                Text("Creates a hidden .my-data-pond folder on the drive so My Data Pond recognizes and manages it. Your files are not changed.")
+            }
             .alert("Could not connect", isPresented: errorBinding) {
                 Button("OK", role: .cancel) { errorMessage = nil }
             } message: {
@@ -123,8 +129,23 @@ struct HomeView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    if info.isManaged {
+                        Label("Managed by My Data Pond", systemImage: "checkmark.seal.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.vertical, 4)
+            }
+            if !info.isManaged {
+                HStack {
+                    Label("Not managed", systemImage: "externaldrive")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Manage") { manage() }
+                        .buttonStyle(.bordered)
+                }
             }
             Button(role: .destructive) {
                 driveStore.forgetDrive()
@@ -153,6 +174,30 @@ struct HomeView: View {
                 Label("Forget This Drive", systemImage: "externaldrive.badge.minus")
             }
         }
+    }
+
+    private func manage() {
+        do {
+            try driveStore.manageDrive()
+        } catch {
+            // Do not loop the ask-once prompt on failure; the Manage
+            // button on the drive card remains for retrying.
+            driveStore.declineManage()
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// REQ-DR-6: ask once per unmanaged drive.
+    private var managePromptBinding: Binding<Bool> {
+        Binding(
+            get: {
+                if case .connected(let info) = driveStore.state {
+                    return info.needsManagePrompt
+                }
+                return false
+            },
+            set: { _ in }
+        )
     }
 
     private var errorBinding: Binding<Bool> {

@@ -36,6 +36,19 @@ iPhone and iPad (iOS 17+).
 - **REQ-DR-4** Removal: if the drive disappears, the app shows an
   "unavailable" state with Select Drive Again / Forget This Drive instead
   of crashing or showing stale contents. Forget clears the bookmark.
+- **REQ-DR-5** Managed drive: a `.my-data-pond` folder at the drive
+  root marks the drive as managed by My Data Pond. It holds
+  `drive.json` (drive ID, display name, managed date); a folder
+  without `drive.json` is still managed and the file is filled in
+  best-effort. Home shows a "Managed by My Data Pond" badge.
+- **REQ-DR-6** Ask once: connecting an unmanaged drive asks once
+  ("Manage this drive with My Data Pond?"); the answer is remembered
+  per drive (volume UUID, else name + capacity). Declining shows
+  "Not managed" with a Manage button to opt in later; it never
+  re-asks for that drive.
+- **REQ-DR-7** The `.my-data-pond` folder never appears in listings,
+  search, or folder pickers (explicit exclusion, case-insensitive —
+  dotfile hiding is not guaranteed on FAT/exFAT).
 
 ## REQ-BR — Browse, search, sort, preview
 

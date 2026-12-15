@@ -15,6 +15,12 @@ final class DriveStore: ObservableObject {
         var name: String
         var totalCapacity: Int64
         var freeCapacity: Int64
+        /// REQ-DR-5: `.my-data-pond` folder present at the drive root.
+        var isManaged: Bool
+        /// REQ-DR-6: unmanaged and the user has not answered yet.
+        var needsManagePrompt: Bool
+        /// Stable per-drive key (volume UUID, else name + capacity).
+        var identityKey: String
     }
 
     enum State: Equatable {
@@ -30,6 +36,7 @@ final class DriveStore: ObservableObject {
     private let defaults = UserDefaults.standard
     private let bookmarkKey = "driveBookmarkData"
     private let driveNameKey = "driveName"
+    private let declinedManageKey = "declinedManageDriveKeys"
 
     /// URL we currently hold security-scoped access on, if any.
     private var accessingURL: URL?
@@ -153,9 +160,46 @@ final class DriveStore: ObservableObject {
         accessingURL = nil
     }
 
+    // MARK: - Managed drive (REQ-DR-5/6)
+
+    /// Create `.my-data-pond/drive.json` on the connected drive.
+    func manageDrive() throws {
+        guard case .connected(let info) = state else { return }
+        let folder = info.root.appendingPathComponent(
+            PondManagedDrive.folderName, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true)
+            try writeMetadata(in: folder, displayName: info.name)
+        } catch {
+            throw PondError.message("Could not create the managed folder: \(error.localizedDescription)")
+        }
+        state = .connected(makeInfo(root: info.root, name: info.name))
+    }
+
+    /// Remember "Not Now" for this drive; never ask again (REQ-DR-6).
+    func declineManage() {
+        guard case .connected(let info) = state else { return }
+        var declined = Set(defaults.stringArray(forKey: declinedManageKey) ?? [])
+        declined.insert(info.identityKey)
+        defaults.set(Array(declined), forKey: declinedManageKey)
+        state = .connected(makeInfo(root: info.root, name: info.name))
+    }
+
+    private func writeMetadata(in folder: URL, displayName: String) throws {
+        let metadata = PondManagedDrive.Metadata.new(displayName: displayName)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(metadata)
+        try data.write(
+            to: folder.appendingPathComponent(PondManagedDrive.metadataFileName),
+            options: .atomic)
+    }
+
     private func makeInfo(root: URL, name: String) -> DriveInfo {
         let values = try? root.resourceValues(forKeys: [
             .volumeNameKey,
+            .volumeUUIDStringKey,
             .volumeTotalCapacityKey,
             .volumeAvailableCapacityKey,
             .volumeAvailableCapacityForImportantUsageKey,
@@ -173,7 +217,34 @@ final class DriveStore: ObservableObject {
             fsFree?.int64Value,
         ])
         let displayName = values?.volumeName ?? name
-        return DriveInfo(root: root, name: displayName, totalCapacity: total, freeCapacity: free)
+        let identityKey = PondManagedDrive.identityKey(
+            volumeUUID: values?.volumeUUIDString,
+            name: displayName,
+            totalCapacity: total)
+        // REQ-DR-5: folder presence at the root is the managed marker.
+        let managedFolder = root.appendingPathComponent(
+            PondManagedDrive.folderName, isDirectory: true)
+        var isDirectory: ObjCBool = false
+        let isManaged = FileManager.default.fileExists(
+            atPath: managedFolder.path, isDirectory: &isDirectory) && isDirectory.boolValue
+        if isManaged {
+            // Folder without drive.json is still managed; fill in the
+            // metadata best-effort, never surfacing an error.
+            let metadataURL = managedFolder.appendingPathComponent(
+                PondManagedDrive.metadataFileName)
+            if !FileManager.default.fileExists(atPath: metadataURL.path) {
+                try? writeMetadata(in: managedFolder, displayName: displayName)
+            }
+        }
+        let declined = Set(defaults.stringArray(forKey: declinedManageKey) ?? [])
+        return DriveInfo(
+            root: root,
+            name: displayName,
+            totalCapacity: total,
+            freeCapacity: free,
+            isManaged: isManaged,
+            needsManagePrompt: !isManaged && !declined.contains(identityKey),
+            identityKey: identityKey)
     }
 }
 
