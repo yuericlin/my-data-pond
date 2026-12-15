@@ -1,0 +1,142 @@
+import XCTest
+@testable import PondCore
+
+final class TransferJobTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func job() -> PondTransferJob {
+        PondTransferJob(
+            action: .copyToDrive,
+            driveIdentityKey: "drive-1",
+            driveName: "USB",
+            items: [
+                .init(entryID: "a", size: 100),
+                .init(entryID: "b", size: 300),
+                .init(entryID: "c", size: 600),
+            ],
+            skippedUpFront: 2,
+            startedAt: now)
+    }
+
+    // REQ-MI-13: progress advances per file whatever the outcome;
+    // counts, remaining, and fraction stay consistent.
+    func testREQ_MI_13_progressAndCounts() {
+        var job = job()
+        XCTAssertEqual(job.totalFiles, 3)
+        XCTAssertEqual(job.totalBytes, 1000)
+        XCTAssertEqual(job.remainingFiles, 3)
+        XCTAssertEqual(job.fractionComplete, 0)
+        XCTAssertFalse(job.isFinished)
+
+        job.markProcessed(entryID: "a", name: "a.jpg", outcome: .done, now: now)
+        XCTAssertEqual(job.processedFiles, 1)
+        XCTAssertEqual(job.processedBytes, 100)
+        XCTAssertEqual(job.doneCount, 1)
+        XCTAssertEqual(job.remainingBytes, 900)
+        XCTAssertEqual(job.fractionComplete, 0.1, accuracy: 0.0001)
+
+        job.markProcessed(
+            entryID: "b", name: "b.jpg",
+            outcome: .failed(message: "drive full"), now: now)
+        XCTAssertEqual(job.failedCount, 1)
+        XCTAssertEqual(job.failureDetails, ["b.jpg: drive full"])
+        XCTAssertEqual(job.fractionComplete, 0.4, accuracy: 0.0001)
+
+        job.markProcessed(entryID: "c", name: "c.jpg", outcome: .skipped, now: now)
+        // 2 skipped up front + 1 vanished on resume.
+        XCTAssertEqual(job.skippedCount, 3)
+        XCTAssertEqual(job.fractionComplete, 1)
+        XCTAssertTrue(job.isFinished)
+
+        // Replaying an already-processed file is a no-op (kill
+        // between copy and job save must not double-count).
+        job.markProcessed(entryID: "a", name: "a.jpg", outcome: .done, now: now)
+        XCTAssertEqual(job.doneCount, 1)
+        XCTAssertEqual(job.processedFiles, 3)
+    }
+
+    // REQ-MI-13: pending Photos deletes are unfinished work even
+    // with no files remaining, and survive coding round-trip.
+    func testREQ_MI_13_pendingPhotoDeletesAndCoding() throws {
+        var job = job()
+        for id in ["a", "b", "c"] {
+            job.markProcessed(entryID: id, name: id, outcome: .done, now: now)
+        }
+        job.pendingPhotoDeletes = [
+            PondPendingPhotoDelete(entryID: "a", assetID: "asset-a")
+        ]
+        XCTAssertFalse(job.isFinished)
+
+        let data = try PondTransferJobCoding.encode(job)
+        let decoded = PondTransferJobCoding.decode(data)
+        XCTAssertEqual(decoded, job)
+
+        // Unknown version: no resume offer, no crash.
+        var future = job
+        future.version = 99
+        let futureData = try PondTransferJobCoding.encode(future)
+        XCTAssertNil(PondTransferJobCoding.decode(futureData))
+        XCTAssertNil(PondTransferJobCoding.decode(Data("nope".utf8)))
+    }
+
+    // REQ-MI-13: summary names done/partial/skipped/failed and a
+    // cancelled remainder; clean runs stay one sentence.
+    func testREQ_MI_13_summary() {
+        var clean = PondTransferJob(
+            action: .bringBack, driveIdentityKey: "d", driveName: "USB",
+            items: [.init(entryID: "a", size: 1)], startedAt: now)
+        clean.markProcessed(entryID: "a", name: "a", outcome: .done, now: now)
+        XCTAssertEqual(clean.summary(), "Brought back 1 of 1 file(s).")
+
+        var job = job()
+        job.markProcessed(entryID: "a", name: "a.jpg", outcome: .done, now: now)
+        job.markProcessed(
+            entryID: "b", name: "b.jpg",
+            outcome: .partial(note: "kept"), now: now)
+        let text = job.summary(cancelledRemaining: 1)
+        XCTAssertTrue(text.contains("Copied to drive 1 of 3 file(s)."))
+        XCTAssertTrue(text.contains("1 copied to the drive but the iPhone copy could not be removed"))
+        XCTAssertTrue(text.contains("b.jpg: kept"))
+        XCTAssertTrue(text.contains("Skipped 2 selected file(s) that were not Local"))
+        XCTAssertTrue(text.contains("Cancelled with 1 file(s) not started"))
+    }
+
+    // REQ-MI-13: rate smoothing + ETA; no rate before samples,
+    // zero-byte files do not poison it.
+    func testREQ_MI_13_rateAndETA() {
+        var rate = PondTransferRate()
+        XCTAssertNil(rate.bytesPerSecond)
+        XCTAssertNil(rate.etaSeconds(remainingBytes: 1000))
+        XCTAssertEqual(rate.etaSeconds(remainingBytes: 0), 0)
+
+        rate.record(bytes: 0, seconds: 2)
+        XCTAssertNil(rate.bytesPerSecond)
+
+        rate.record(bytes: 10_000_000, seconds: 1) // 10 MB/s
+        XCTAssertEqual(rate.bytesPerSecond ?? 0, 10_000_000, accuracy: 1)
+        XCTAssertEqual(rate.etaSeconds(remainingBytes: 30_000_000) ?? 0, 3, accuracy: 0.01)
+        XCTAssertEqual(rate.etaText(remainingBytes: 30_000_000), "about 3 sec left")
+
+        // A slow file pulls the rate down but does not crater it.
+        rate.record(bytes: 1_000_000, seconds: 1) // 1 MB/s
+        let smoothed = rate.bytesPerSecond ?? 0
+        XCTAssertGreaterThan(smoothed, 5_000_000)
+        XCTAssertLessThan(smoothed, 10_000_000)
+
+        XCTAssertEqual(
+            PondTransferRate().etaText(remainingBytes: 5), nil)
+    }
+
+    // REQ-MI-13: eligibility mirrors the entry rules per action.
+    func testREQ_MI_13_actionEligibility() {
+        let local = PondManagedEntry(
+            name: "a.jpg", size: 1, modified: now, type: "jpg",
+            local: PondManagedLocation(
+                kind: .photos, sourceID: "x", rootName: "Photos",
+                relativePath: "a.jpg"),
+            indexedAt: now, updatedAt: now)
+        XCTAssertTrue(PondTransferAction.copyToDrive.isEligible(local))
+        XCTAssertTrue(PondTransferAction.moveToDrive.isEligible(local))
+        XCTAssertFalse(PondTransferAction.bringBack.isEligible(local))
+    }
+}

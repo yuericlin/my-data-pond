@@ -1,0 +1,366 @@
+import Foundation
+
+/// REQ-MI-13: a batch Copy/Move/Bring Back as a persistent,
+/// pausable job. The job is saved after every file, so pausing,
+/// quitting the app, or unplugging the drive loses nothing: on
+/// return, the remaining files resume where they left off.
+/// Pure model + progress math; the app owns copying and storage.
+/// Foundation-only (Linux-safe).
+
+public enum PondTransferAction: String, Codable, Equatable, Sendable {
+    case copyToDrive
+    case moveToDrive
+    case bringBack
+
+    /// Button / banner name, e.g. "Copy to Drive".
+    public var label: String {
+        switch self {
+        case .copyToDrive: return "Copy to Drive"
+        case .moveToDrive: return "Move to Drive"
+        case .bringBack: return "Bring Back from Drive"
+        }
+    }
+
+    /// Past-tense verb for summaries, e.g. "Copied to drive".
+    public var doneVerb: String {
+        switch self {
+        case .copyToDrive: return "Copied to drive"
+        case .moveToDrive: return "Moved to drive"
+        case .bringBack: return "Brought back"
+        }
+    }
+
+    /// Which status a selection must have to be eligible, for
+    /// skipped-count messages.
+    public var eligibleKind: String {
+        switch self {
+        case .copyToDrive: return "Local"
+        case .moveToDrive: return "Local or Synced"
+        case .bringBack: return "Remote"
+        }
+    }
+
+    public func isEligible(_ entry: PondManagedEntry) -> Bool {
+        switch self {
+        case .copyToDrive: return entry.canCopyToDrive
+        case .moveToDrive: return entry.canMoveToDrive
+        case .bringBack: return entry.canBringBack
+        }
+    }
+}
+
+/// How one file in a job ended. Every outcome removes the file
+/// from the remaining list and advances progress; only `partial`
+/// and `failed` need the user's attention in the summary.
+public enum PondTransferOutcome: Equatable, Sendable {
+    case done
+    /// Copied, but the iPhone copy could not be removed (Move):
+    /// the file is Synced, nothing is lost.
+    case partial(note: String)
+    case failed(message: String)
+    /// Vanished or became ineligible before its turn (resume).
+    case skipped
+}
+
+/// A Photos asset whose drive copy verified during a Move but
+/// whose PhotoKit delete has not run yet. Deletes are batched
+/// (one system confirmation per chunk) at pause/cancel/finish;
+/// persisting these means an app kill mid-Move still deletes
+/// them on resume instead of silently leaving the files Synced.
+public struct PondPendingPhotoDelete: Codable, Equatable, Sendable {
+    public var entryID: String
+    public var assetID: String
+
+    public init(entryID: String, assetID: String) {
+        self.entryID = entryID
+        self.assetID = assetID
+    }
+}
+
+/// The persisted job (version 1, Application Support). Remaining
+/// items keep their size snapshot so byte progress and ETA stay
+/// meaningful across a resume even if entries changed meanwhile.
+public struct PondTransferJob: Codable, Equatable, Sendable {
+    public static let currentVersion = 1
+    public static let fileName = "transfer-job.json"
+    /// Failure/partial details kept for the summary; counts stay
+    /// exact even when details are capped.
+    public static let maxKeptDetails = 50
+
+    public struct Item: Codable, Equatable, Sendable {
+        public var entryID: String
+        public var size: Int64
+
+        public init(entryID: String, size: Int64) {
+            self.entryID = entryID
+            self.size = size
+        }
+    }
+
+    public var version: Int
+    public var id: String
+    public var action: PondTransferAction
+    /// The drive this job belongs to; resume requires the same
+    /// drive connected (all three actions need it).
+    public var driveIdentityKey: String
+    public var driveName: String
+    public var remaining: [Item]
+    public var totalFiles: Int
+    public var totalBytes: Int64
+    /// Files fully processed (done + partial + failed + skipped
+    /// during the job; selections skipped up front are counted in
+    /// `skippedCount` only, never in totals).
+    public var processedFiles: Int
+    public var processedBytes: Int64
+    public var doneCount: Int
+    public var partialCount: Int
+    public var failedCount: Int
+    public var skippedCount: Int
+    public var partialDetails: [String]
+    public var failureDetails: [String]
+    public var pendingPhotoDeletes: [PondPendingPhotoDelete]
+    public var startedAt: Date
+    public var updatedAt: Date
+
+    public init(
+        version: Int = PondTransferJob.currentVersion,
+        id: String = UUID().uuidString,
+        action: PondTransferAction,
+        driveIdentityKey: String,
+        driveName: String,
+        items: [Item],
+        skippedUpFront: Int = 0,
+        startedAt: Date
+    ) {
+        self.version = version
+        self.id = id
+        self.action = action
+        self.driveIdentityKey = driveIdentityKey
+        self.driveName = driveName
+        self.remaining = items
+        self.totalFiles = items.count
+        self.totalBytes = items.reduce(0) { $0 + max(0, $1.size) }
+        self.processedFiles = 0
+        self.processedBytes = 0
+        self.doneCount = 0
+        self.partialCount = 0
+        self.failedCount = 0
+        self.skippedCount = skippedUpFront
+        self.partialDetails = []
+        self.failureDetails = []
+        self.pendingPhotoDeletes = []
+        self.startedAt = startedAt
+        self.updatedAt = startedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, id, action, driveIdentityKey, driveName
+        case remaining, totalFiles, totalBytes
+        case processedFiles, processedBytes
+        case doneCount, partialCount, failedCount, skippedCount
+        case partialDetails, failureDetails, pendingPhotoDeletes
+        case startedAt, updatedAt
+    }
+
+    /// Additive fields decode with defaults so a job saved by an
+    /// older build still resumes.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        id = try container.decode(String.self, forKey: .id)
+        action = try container.decode(PondTransferAction.self, forKey: .action)
+        driveIdentityKey = try container.decode(String.self, forKey: .driveIdentityKey)
+        driveName = try container.decode(String.self, forKey: .driveName)
+        remaining = try container.decode([Item].self, forKey: .remaining)
+        totalFiles = try container.decode(Int.self, forKey: .totalFiles)
+        totalBytes = try container.decode(Int64.self, forKey: .totalBytes)
+        processedFiles = try container.decode(Int.self, forKey: .processedFiles)
+        processedBytes = try container.decode(Int64.self, forKey: .processedBytes)
+        doneCount = try container.decode(Int.self, forKey: .doneCount)
+        partialCount = try container.decode(Int.self, forKey: .partialCount)
+        failedCount = try container.decode(Int.self, forKey: .failedCount)
+        skippedCount = try container.decode(Int.self, forKey: .skippedCount)
+        partialDetails = try container.decodeIfPresent(
+            [String].self, forKey: .partialDetails) ?? []
+        failureDetails = try container.decodeIfPresent(
+            [String].self, forKey: .failureDetails) ?? []
+        pendingPhotoDeletes = try container.decodeIfPresent(
+            [PondPendingPhotoDelete].self, forKey: .pendingPhotoDeletes) ?? []
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+    }
+
+    public var remainingFiles: Int { remaining.count }
+    public var remainingBytes: Int64 {
+        remaining.reduce(0) { $0 + max(0, $1.size) }
+    }
+    /// Nothing left to do — the job file can be deleted. Pending
+    /// Photos deletes still count as work.
+    public var isFinished: Bool {
+        remaining.isEmpty && pendingPhotoDeletes.isEmpty
+    }
+
+    /// Byte fraction complete (file fraction when every file is
+    /// zero-byte), clamped to 0...1.
+    public var fractionComplete: Double {
+        if totalBytes > 0 {
+            return min(1, max(0, Double(processedBytes) / Double(totalBytes)))
+        }
+        if totalFiles > 0 {
+            return min(1, Double(processedFiles) / Double(totalFiles))
+        }
+        return 1
+    }
+
+    /// Record one file's outcome: it leaves `remaining`, progress
+    /// advances by its snapshot size whatever the outcome, and
+    /// counts/details update. Unknown IDs are ignored (already
+    /// processed before a kill, say) so replaying is safe.
+    public mutating func markProcessed(
+        entryID: String,
+        name: String,
+        outcome: PondTransferOutcome,
+        now: Date
+    ) {
+        guard let index = remaining.firstIndex(where: { $0.entryID == entryID })
+        else { return }
+        let item = remaining.remove(at: index)
+        processedFiles += 1
+        processedBytes += max(0, item.size)
+        switch outcome {
+        case .done:
+            doneCount += 1
+        case .partial(let note):
+            partialCount += 1
+            if partialDetails.count < Self.maxKeptDetails {
+                partialDetails.append("\(name): \(note)")
+            }
+        case .failed(let message):
+            failedCount += 1
+            if failureDetails.count < Self.maxKeptDetails {
+                failureDetails.append("\(name): \(message)")
+            }
+        case .skipped:
+            skippedCount += 1
+        }
+        updatedAt = now
+    }
+
+    /// The end-of-job summary (also used on Cancel, with the
+    /// not-started remainder named). Nil-partial/failed/skipped
+    /// clauses are omitted.
+    public func summary(cancelledRemaining: Int = 0) -> String {
+        var parts = [
+            "\(action.doneVerb) \(doneCount) of \(totalFiles) file(s)."
+        ]
+        if partialCount > 0 {
+            parts.append(
+                "\(partialCount) copied to the drive but the iPhone copy could not be removed (now Synced, nothing lost):\n"
+                    + partialDetails.joined(separator: "\n"))
+        }
+        if skippedCount > 0 {
+            parts.append(
+                "Skipped \(skippedCount) selected file(s) that were not \(action.eligibleKind), or no longer were when their turn came.")
+        }
+        if failedCount > 0 {
+            var text = "\(failedCount) failed:\n"
+                + failureDetails.joined(separator: "\n")
+            if failedCount > failureDetails.count {
+                text += "\n…and \(failedCount - failureDetails.count) more."
+            }
+            parts.append(text)
+        }
+        if cancelledRemaining > 0 {
+            parts.append(
+                "Cancelled with \(cancelledRemaining) file(s) not started; completed files are kept.")
+        }
+        return parts.joined(separator: " ")
+    }
+}
+
+public enum PondTransferJobCoding {
+    public static func encode(_ job: PondTransferJob) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(job)
+    }
+
+    /// Nil for unreadable data or an unknown version; the caller
+    /// then treats it as no job (completed files are already in
+    /// the index, so nothing is lost but the resume offer).
+    public static func decode(_ data: Data) -> PondTransferJob? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            let plain = ISO8601DateFormatter()
+            if let date = plain.date(from: text) { return date }
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = fractional.date(from: text) { return date }
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Not an ISO-8601 date: \(text)"))
+        }
+        guard let job = try? decoder.decode(PondTransferJob.self, from: data),
+              job.version == PondTransferJob.currentVersion
+        else { return nil }
+        return job
+    }
+}
+
+/// Smoothed transfer rate for the progress card. Each finished
+/// file contributes an instantaneous bytes/second sample, folded
+/// in with an exponential moving average so one tiny or huge
+/// file does not make the ETA jump around.
+public struct PondTransferRate: Equatable, Sendable {
+    public private(set) var bytesPerSecond: Double?
+    private var sampledBytes: Int64 = 0
+    private var sampledSeconds: Double = 0
+
+    public init() {}
+
+    /// Record one finished file. Zero/negative elapsed times and
+    /// zero-byte files carry no rate information and are ignored
+    /// for the instantaneous sample, but their bytes/time still
+    /// count toward the overall average used before smoothing
+    /// has enough samples.
+    public mutating func record(bytes: Int64, seconds: Double) {
+        guard seconds > 0 else { return }
+        sampledBytes += max(0, bytes)
+        sampledSeconds += seconds
+        guard bytes > 0 else { return }
+        let instant = Double(bytes) / seconds
+        if let current = bytesPerSecond {
+            // Weight by sample size a little: big files are the
+            // trustworthy samples.
+            let alpha = min(0.5, max(0.1, Double(bytes) / 50_000_000))
+            bytesPerSecond = current * (1 - alpha) + instant * alpha
+        } else {
+            bytesPerSecond = instant
+        }
+    }
+
+    /// Seconds remaining at the smoothed rate; nil until a rate
+    /// exists, 0 when nothing remains.
+    public func etaSeconds(remainingBytes: Int64) -> Double? {
+        if remainingBytes <= 0 { return 0 }
+        guard let rate = bytesPerSecond, rate > 0 else { return nil }
+        return Double(remainingBytes) / rate
+    }
+
+    /// "about 3 min left" / "about 45 sec left"; nil with no ETA.
+    public func etaText(remainingBytes: Int64) -> String? {
+        guard let eta = etaSeconds(remainingBytes: remainingBytes) else {
+            return nil
+        }
+        if eta < 5 { return "almost done" }
+        if eta < 90 { return "about \(Int(eta.rounded())) sec left" }
+        if eta < 5400 {
+            return "about \(Int((eta / 60).rounded())) min left"
+        }
+        let hours = eta / 3600
+        return String(format: "about %.1f hr left", hours)
+    }
+}

@@ -66,7 +66,18 @@ struct PickedSource: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Owns the managed-files index (REQ-MI-1...REQ-MI-11): scanning the
+/// Live progress of a running transfer job (REQ-MI-13), for the
+/// progress card. `job` is the persisted snapshot after the last
+/// finished file; `currentEntry` is the file in flight.
+struct TransferProgressState {
+    var job: PondTransferJob
+    var currentEntry: PondManagedEntry?
+    var rate = PondTransferRate()
+    var pauseRequested = false
+    var cancelRequested = false
+}
+
+/// Owns the managed-files index (REQ-MI-1...REQ-MI-13): scanning the
 /// managed set, reconciling the local + drive indexes, Copy/Move
 /// to Drive and Bring Back, and the picked-source configuration. Pure logic lives in
 /// PondCore (`PondManagedIndex`); this class is file-system glue.
@@ -84,6 +95,11 @@ final class ManagedIndexStore: ObservableObject {
     @Published private(set) var isBusy = false
     @Published var errorMessage: String?
     @Published var summaryMessage: String?
+    /// REQ-MI-13: the running transfer job, if any (progress card).
+    @Published private(set) var activeTransfer: TransferProgressState?
+    /// REQ-MI-13: an unfinished job waiting to resume (paused,
+    /// or left over from a previous launch / drive unplug).
+    @Published private(set) var pendingJob: PondTransferJob?
 
     private let driveStore: DriveStore
     private var hasLoaded = false
@@ -96,6 +112,13 @@ final class ManagedIndexStore: ObservableObject {
         managePhotos = UserDefaults.standard.object(
             forKey: Self.managePhotosKey) as? Bool ?? true
         photosAuthorization = PhotosService.readWriteStatus()
+        // REQ-MI-13: offer to resume an unfinished job from a
+        // previous launch; completed files are already indexed.
+        if let data = try? Data(contentsOf: Self.transferJobURL),
+           let job = PondTransferJobCoding.decode(data),
+           !job.isFinished {
+            pendingJob = job
+        }
     }
 
     private static let managePhotosKey = "managePhotos"
@@ -263,8 +286,14 @@ final class ManagedIndexStore: ObservableObject {
         await transfer(selectedIDs: selectedIDs, action: .bringBack)
     }
 
-    private func transfer(selectedIDs: Set<String>, action: ManagedTransferAction) async {
+    private func transfer(selectedIDs: Set<String>, action: PondTransferAction) async {
         guard !isBusy else { return }
+        // REQ-MI-13: one job at a time. A paused/unfinished job
+        // must be resumed or discarded before starting another.
+        if let pendingJob {
+            errorMessage = "A \(pendingJob.action.label) job is paused with \(pendingJob.remainingFiles) file(s) remaining. Resume or discard it first (banner at the top of Managed Files)."
+            return
+        }
         let eligible: [PondManagedEntry]
         switch action {
         case .copyToDrive:
@@ -294,90 +323,274 @@ final class ManagedIndexStore: ObservableObject {
             errorMessage = "Connect the drive to bring files back from it."
             return
         }
-        isBusy = true
-        // REQ-MI-10: entries whose local copy is a Photos asset are
-        // exported through PhotoKit (async, main-actor); everything
-        // else is plain file copying in a detached task. Bring Back
-        // never reads from Photos, so it stays all-files.
-        let photosEntries = action == .bringBack ? [] : eligible.filter {
-            $0.local?.kind == .photos
+        guard let info = connectedInfo else { return }
+        let job = PondTransferJob(
+            action: action,
+            driveIdentityKey: info.identityKey,
+            driveName: info.name,
+            items: eligible.map { .init(entryID: $0.id, size: $0.size) },
+            skippedUpFront: skipped,
+            startedAt: Date())
+        await runJob(job)
+    }
+
+    // MARK: - Transfer job engine (REQ-MI-13)
+
+    /// Pause after the current file finishes (never mid-file, so
+    /// no partial copies). The job stays saved for Resume.
+    func pauseTransfer() {
+        activeTransfer?.pauseRequested = true
+    }
+
+    /// Cancel after the current file finishes. Completed files
+    /// are kept; the rest are dropped and the job is deleted.
+    func cancelTransfer() {
+        activeTransfer?.cancelRequested = true
+    }
+
+    /// True when the pending job's drive is the connected one
+    /// (managed, for Copy/Move), so Resume can run.
+    var canResumePendingJob: Bool {
+        guard let pendingJob, let info = connectedInfo,
+              info.identityKey == pendingJob.driveIdentityKey
+        else { return false }
+        return pendingJob.action == .bringBack || info.isManaged
+    }
+
+    func resumePendingJob() async {
+        guard !isBusy, let job = pendingJob else { return }
+        guard canResumePendingJob else {
+            errorMessage = "Connect \(job.driveName) to resume \(job.action.label)."
+            return
         }
-        let fileEntries = eligible.filter {
-            action == .bringBack || $0.local?.kind != .photos
+        pendingJob = nil
+        await runJob(job)
+    }
+
+    /// Drop the paused job. Completed files stay completed;
+    /// verified Photos copies whose delete never ran stay Synced.
+    func discardPendingJob() {
+        guard activeTransfer == nil else { return }
+        pendingJob = nil
+        try? FileManager.default.removeItem(at: Self.transferJobURL)
+    }
+
+    private func saveJob(_ job: PondTransferJob) {
+        guard let data = try? PondTransferJobCoding.encode(job) else { return }
+        try? FileManager.default.createDirectory(
+            at: Self.appSupportFolder, withIntermediateDirectories: true)
+        try? data.write(to: Self.transferJobURL, options: .atomic)
+    }
+
+    /// Run a job file by file. After every file: fold the result
+    /// into the index in memory, save the job (so a kill/unplug
+    /// resumes from the next file), and checkpoint both indexes
+    /// every 10 files or 2 seconds (writing a multi-thousand-entry
+    /// index per file would dominate small-file transfers; the
+    /// job file alone is enough to resume correctly, and a
+    /// rescan re-attaches any copy the index checkpoint missed).
+    private func runJob(_ initialJob: PondTransferJob) async {
+        var job = initialJob
+        isBusy = true
+        activeTransfer = TransferProgressState(job: job)
+        saveJob(job)
+
+        // A resumed Move may owe Photos deletes from before a
+        // pause/kill: flush them first (one system confirmation).
+        if !job.pendingPhotoDeletes.isEmpty {
+            await flushPendingPhotoDeletes(&job)
+            activeTransfer?.job = job
+            saveJob(job)
+            persistIndexes()
+        }
+
+        var sinceCheckpoint = 0
+        var lastCheckpoint = Date()
+        var cancelledRemaining = 0
+        var driveLost = false
+
+        while let item = job.remaining.first {
+            if activeTransfer?.cancelRequested == true {
+                cancelledRemaining = job.remainingFiles
+                break
+            }
+            if activeTransfer?.pauseRequested == true {
+                break
+            }
+            // Drive unplugged mid-job: auto-pause instead of
+            // failing every remaining file. The banner offers
+            // Resume when the same drive reconnects.
+            if connectedInfo?.identityKey != job.driveIdentityKey {
+                driveLost = true
+                break
+            }
+            guard let entry = entries.first(where: { $0.id == item.entryID }),
+                  job.action.isEligible(entry)
+            else {
+                // Vanished or became ineligible while paused.
+                let name = entries.first(where: { $0.id == item.entryID })?.name
+                    ?? "A file"
+                job.markProcessed(
+                    entryID: item.entryID, name: name,
+                    outcome: .skipped, now: Date())
+                activeTransfer?.job = job
+                saveJob(job)
+                continue
+            }
+
+            activeTransfer?.currentEntry = entry
+            let started = Date()
+            let result = await performOne(entry, action: job.action)
+            let elapsed = Date().timeIntervalSince(started)
+            activeTransfer?.currentEntry = nil
+            if var active = activeTransfer {
+                active.rate.record(bytes: entry.size, seconds: elapsed)
+                activeTransfer = active
+            }
+
+            switch result {
+            case .success(let success, let pendingDelete):
+                applySuccess(success, action: job.action)
+                if let pendingDelete {
+                    job.pendingPhotoDeletes.append(pendingDelete)
+                }
+                if let note = success.partialNote {
+                    job.markProcessed(
+                        entryID: entry.id, name: entry.name,
+                        outcome: .partial(note: note), now: Date())
+                } else {
+                    job.markProcessed(
+                        entryID: entry.id, name: entry.name,
+                        outcome: .done, now: Date())
+                }
+            case .failure(let message):
+                job.markProcessed(
+                    entryID: entry.id, name: entry.name,
+                    outcome: .failed(message: message), now: Date())
+            }
+            activeTransfer?.job = job
+            saveJob(job)
+
+            sinceCheckpoint += 1
+            if sinceCheckpoint >= 10
+                || Date().timeIntervalSince(lastCheckpoint) >= 2 {
+                persistIndexes()
+                sinceCheckpoint = 0
+                lastCheckpoint = Date()
+            }
+        }
+
+        let paused = (activeTransfer?.pauseRequested == true || driveLost)
+            && cancelledRemaining == 0 && !job.remaining.isEmpty
+        // Photos deletes flush at every stopping point — pause,
+        // cancel, finish — one system confirmation per chunk.
+        // Cancelling it leaves those entries Synced (partial).
+        if !job.pendingPhotoDeletes.isEmpty {
+            await flushPendingPhotoDeletes(&job)
+            activeTransfer?.job = job
+            saveJob(job)
+        }
+        persistIndexes()
+        activeTransfer = nil
+        isBusy = false
+
+        if paused {
+            pendingJob = job
+            saveJob(job)
+        } else {
+            pendingJob = nil
+            try? FileManager.default.removeItem(at: Self.transferJobURL)
+            summaryMessage = job.summary(cancelledRemaining: cancelledRemaining)
+        }
+        if refreshPending {
+            refreshPending = false
+            await refresh()
+        }
+    }
+
+    /// Fold one file's success into the in-memory index. A
+    /// completed Move clears the local location entirely (nil,
+    /// not not-present): the entry is Remote, and a rescan that
+    /// no longer finds the local file must not mark it Missing
+    /// or resurrect it (REQ-MI-4).
+    private func applySuccess(
+        _ success: TransferSuccess,
+        action: PondTransferAction
+    ) {
+        guard let index = entries.firstIndex(where: { $0.id == success.entryID })
+        else { return }
+        if let location = success.location {
+            entries[index].setLocation(
+                location,
+                on: action == .bringBack ? .local : .remote)
+        }
+        if success.clearLocal {
+            entries[index].local = nil
+        }
+        if let hash = success.sha256 {
+            entries[index].sha256 = hash
+        }
+        entries[index].updatedAt = Date()
+    }
+
+    /// Delete verified Photos assets in one PhotoKit request.
+    /// Success clears their local locations (Remote); cancelling
+    /// the system confirmation marks them partial (Synced).
+    private func flushPendingPhotoDeletes(_ job: inout PondTransferJob) async {
+        let pending = job.pendingPhotoDeletes
+        guard !pending.isEmpty else { return }
+        let deleted = await PhotosService.deleteAssets(
+            localIdentifiers: pending.map { $0.assetID })
+        job.pendingPhotoDeletes = []
+        for item in pending {
+            guard let index = entries.firstIndex(where: { $0.id == item.entryID })
+            else { continue }
+            if deleted {
+                entries[index].local = nil
+                entries[index].updatedAt = Date()
+            } else {
+                // It was counted done when its copy verified;
+                // reclassify as partial now the delete is known
+                // to have been cancelled.
+                job.doneCount = max(0, job.doneCount - 1)
+                job.partialCount += 1
+                if job.partialDetails.count < PondTransferJob.maxKeptDetails {
+                    job.partialDetails.append(
+                        "\(entries[index].name): the Photos delete was cancelled, so the item stays in Photos")
+                }
+            }
+        }
+        job.updatedAt = Date()
+    }
+
+    private enum OneResult {
+        case success(TransferSuccess, pendingDelete: PondPendingPhotoDelete?)
+        case failure(String)
+    }
+
+    /// One file's transfer: Photos assets through PhotoKit,
+    /// everything else as a detached file copy.
+    private func performOne(
+        _ entry: PondManagedEntry,
+        action: PondTransferAction
+    ) async -> OneResult {
+        if action != .bringBack, entry.local?.kind == .photos {
+            return await performPhotosOne(entry, action: action)
         }
         let input = TransferInput(
-            entries: fileEntries,
+            entries: [entry],
             action: action,
             localRoot: driveStore.localRoot,
             driveRoot: connectedInfo?.root,
             localSources: visibleSources(side: .local))
-        var outcome = await Task.detached(priority: .userInitiated) {
+        let outcome = await Task.detached(priority: .userInitiated) {
             Self.performTransfer(input)
         }.value
-        if !photosEntries.isEmpty {
-            let photosOutcome = await performPhotosTransfer(
-                entries: photosEntries, action: action)
-            outcome.successes += photosOutcome.successes
-            outcome.failures += photosOutcome.failures
+        if let success = outcome.successes.first {
+            return .success(success, pendingDelete: nil)
         }
-
-        // Fold results back into the index and persist both copies.
-        // A completed Move clears the local location entirely (nil,
-        // not not-present): the entry is Remote, and a rescan that
-        // no longer finds the local file must not mark it Missing
-        // or resurrect it (REQ-MI-4).
-        var updated = entries
-        for success in outcome.successes {
-            guard let index = updated.firstIndex(where: { $0.id == success.entryID }) else { continue }
-            if let location = success.location {
-                updated[index].setLocation(
-                    location,
-                    on: action == .bringBack ? .local : .remote)
-            }
-            if success.clearLocal {
-                updated[index].local = nil
-            }
-            if let hash = success.sha256 {
-                updated[index].sha256 = hash
-            }
-            updated[index].updatedAt = Date()
-        }
-        entries = updated
-        persistIndexes()
-
-        let verb: String
-        switch action {
-        case .copyToDrive: verb = "Copied to drive"
-        case .moveToDrive: verb = "Moved to drive"
-        case .bringBack: verb = "Brought back"
-        }
-        let completed = outcome.successes.filter { $0.partialNote == nil }.count
-        var parts = ["\(verb) \(completed) of \(eligible.count) file(s)."]
-        let partials = outcome.successes.compactMap { success in
-            success.partialNote.map { "\(success.name): \($0)" }
-        }
-        if !partials.isEmpty {
-            parts.append(
-                "\(partials.count) copied to the drive but the iPhone copy could not be removed (now Synced, nothing lost):\n"
-                    + partials.joined(separator: "\n"))
-        }
-        if skipped > 0 {
-            let eligibleKind: String
-            switch action {
-            case .copyToDrive: eligibleKind = "Local"
-            case .moveToDrive: eligibleKind = "Local or Synced"
-            case .bringBack: eligibleKind = "Remote"
-            }
-            parts.append("Skipped \(skipped) selected file(s) that were not \(eligibleKind).")
-        }
-        if !outcome.failures.isEmpty {
-            let details = outcome.failures
-                .map { "\($0.name): \($0.message)" }
-                .joined(separator: "\n")
-            parts.append("\(outcome.failures.count) failed:\n\(details)")
-        }
-        summaryMessage = parts.joined(separator: " ")
-        isBusy = false
+        return .failure(
+            outcome.failures.first?.message ?? "The copy did not finish.")
     }
 
     private func persistIndexes() {
@@ -394,113 +607,91 @@ final class ManagedIndexStore: ObservableObject {
         }
     }
 
-    // MARK: - Photos transfer (REQ-MI-10)
+    // MARK: - Photos transfer (REQ-MI-10, REQ-MI-13)
 
-    /// Copy/Move to Drive for entries whose local copy is a Photos
-    /// asset. Copy exports the original (plus Live Photo paired
-    /// video) into the drive's `MyDataPond/`, hashes the primary
-    /// file, and the entry becomes Synced. Move additionally
-    /// verifies the drive copy, then deletes all moved assets in
-    /// ONE PhotoKit request (one system confirmation); cancelling
-    /// it leaves those entries Synced, nothing lost. A Synced
-    /// Photos Move verifies the existing drive copy first.
-    private func performPhotosTransfer(
-        entries: [PondManagedEntry],
-        action: ManagedTransferAction
-    ) async -> TransferOutcome {
-        var successes: [TransferSuccess] = []
-        var failures: [TransferFailure] = []
+    /// Copy/Move to Drive for one entry whose local copy is a
+    /// Photos asset. Copy exports the original (plus Live Photo
+    /// paired video) into the drive's `MyDataPond/`, hashes the
+    /// primary file, and the entry becomes Synced. Move also
+    /// verifies the drive copy, then returns the asset as a
+    /// pending delete — the caller batches deletes at stopping
+    /// points (one system confirmation per chunk; cancelling
+    /// leaves entries Synced, nothing lost). A Synced Photos Move
+    /// verifies the existing drive copy first.
+    private func performPhotosOne(
+        _ entry: PondManagedEntry,
+        action: PondTransferAction
+    ) async -> OneResult {
         guard let driveRoot = connectedInfo?.root else {
-            return TransferOutcome(
-                successes: [],
-                failures: entries.map {
-                    TransferFailure(name: $0.name, message: "Connect a managed drive first.")
-                })
+            return .failure("Connect a managed drive first.")
+        }
+        guard let assetID = entry.local?.sourceID else {
+            return .failure("That item is no longer in Photos.")
         }
         let destinationFolder = driveRoot
             .appendingPathComponent("MyDataPond", isDirectory: true)
         try? FileManager.default.createDirectory(
             at: destinationFolder, withIntermediateDirectories: true)
-        var existing = Set(
+        let existing = Set(
             (try? FileManager.default.contentsOfDirectory(
                 atPath: destinationFolder.path)) ?? [])
-        // Assets whose drive copy verified; deleted in one batch.
-        var pendingDelete: [(entry: PondManagedEntry, assetID: String, successIndex: Int)] = []
-
-        for entry in entries {
-            guard let assetID = entry.local?.sourceID else {
-                failures.append(TransferFailure(
-                    name: entry.name, message: "That item is no longer in Photos."))
-                continue
+        do {
+            if action == .moveToDrive && entry.status == .synced {
+                guard let remote = entry.remote else {
+                    throw PondError.message("No copy on the drive.")
+                }
+                let remoteURL = remote.kind == .managedFolder
+                    ? destinationFolder.appendingPathComponent(remote.relativePath)
+                    : driveRoot.appendingPathComponent(remote.relativePath)
+                try Self.verifyCopy(at: remoteURL, entry: entry)
+                return .success(
+                    TransferSuccess(
+                        entryID: entry.id, name: entry.name, location: nil,
+                        clearLocal: false, sha256: entry.sha256,
+                        partialNote: nil),
+                    pendingDelete: PondPendingPhotoDelete(
+                        entryID: entry.id, assetID: assetID))
+            }
+            let exported = try await PhotosService.exportAsset(
+                localIdentifier: assetID,
+                toFolder: destinationFolder,
+                existing: existing)
+            let primaryURL = destinationFolder
+                .appendingPathComponent(exported.primaryName)
+            let hash = Self.sha256Hex(of: primaryURL)
+            let location = PondManagedLocation(
+                kind: .managedFolder, rootName: "MyDataPond",
+                relativePath: exported.primaryName)
+            guard action == .moveToDrive else {
+                return .success(
+                    TransferSuccess(
+                        entryID: entry.id, name: entry.name,
+                        location: location, clearLocal: false,
+                        sha256: hash, partialNote: nil),
+                    pendingDelete: nil)
             }
             do {
-                if action == .moveToDrive && entry.status == .synced {
-                    // Drive copy already exists: verify, then delete.
-                    guard let remote = entry.remote else {
-                        throw PondError.message("No copy on the drive.")
-                    }
-                    let remoteURL = remote.kind == .managedFolder
-                        ? destinationFolder.appendingPathComponent(remote.relativePath)
-                        : driveRoot.appendingPathComponent(remote.relativePath)
-                    try Self.verifyCopy(at: remoteURL, entry: entry)
-                    successes.append(TransferSuccess(
-                        entryID: entry.id, name: entry.name, location: nil,
-                        clearLocal: false, sha256: entry.sha256, partialNote: nil))
-                    pendingDelete.append((entry, assetID, successes.count - 1))
-                    continue
-                }
-                let exported = try await PhotosService.exportAsset(
-                    localIdentifier: assetID,
-                    toFolder: destinationFolder,
-                    existing: existing)
-                existing.formUnion(exported.writtenNames)
-                let primaryURL = destinationFolder
-                    .appendingPathComponent(exported.primaryName)
-                let hash = Self.sha256Hex(of: primaryURL)
-                let location = PondManagedLocation(
-                    kind: .managedFolder, rootName: "MyDataPond",
-                    relativePath: exported.primaryName)
-                guard action == .moveToDrive else {
-                    successes.append(TransferSuccess(
-                        entryID: entry.id, name: entry.name, location: location,
-                        clearLocal: false, sha256: hash, partialNote: nil))
-                    continue
-                }
-                // Move: delete the asset only after the drive copy
-                // verifies (size, and SHA-256 when computed).
-                do {
-                    try Self.verifyCopy(
-                        at: primaryURL, entry: entry, expectedHash: hash)
-                } catch {
-                    successes.append(TransferSuccess(
-                        entryID: entry.id, name: entry.name, location: location,
-                        clearLocal: false, sha256: hash,
-                        partialNote: "drive copy could not be verified (\(error.localizedDescription)), so the Photos item was kept"))
-                    continue
-                }
-                successes.append(TransferSuccess(
-                    entryID: entry.id, name: entry.name, location: location,
-                    clearLocal: false, sha256: hash, partialNote: nil))
-                pendingDelete.append((entry, assetID, successes.count - 1))
+                try Self.verifyCopy(
+                    at: primaryURL, entry: entry, expectedHash: hash)
             } catch {
-                failures.append(TransferFailure(
-                    name: entry.name, message: error.localizedDescription))
+                return .success(
+                    TransferSuccess(
+                        entryID: entry.id, name: entry.name,
+                        location: location, clearLocal: false,
+                        sha256: hash,
+                        partialNote: "drive copy could not be verified (\(error.localizedDescription)), so the Photos item was kept"),
+                    pendingDelete: nil)
             }
+            return .success(
+                TransferSuccess(
+                    entryID: entry.id, name: entry.name,
+                    location: location, clearLocal: false,
+                    sha256: hash, partialNote: nil),
+                pendingDelete: PondPendingPhotoDelete(
+                    entryID: entry.id, assetID: assetID))
+        } catch {
+            return .failure(error.localizedDescription)
         }
-
-        if !pendingDelete.isEmpty {
-            let deleted = await PhotosService.deleteAssets(
-                localIdentifiers: pendingDelete.map { $0.assetID })
-            for pending in pendingDelete {
-                if deleted {
-                    successes[pending.successIndex].clearLocal = true
-                } else {
-                    successes[pending.successIndex].partialNote =
-                        "the Photos delete was cancelled, so the item stays in Photos"
-                }
-            }
-        }
-        return TransferOutcome(successes: successes, failures: failures)
     }
 
     /// REQ-MI-10 preview: export a Photos asset's original to a
@@ -704,6 +895,10 @@ final class ManagedIndexStore: ObservableObject {
         appSupportFolder.appendingPathComponent("sources.json")
     }
 
+    private static var transferJobURL: URL {
+        appSupportFolder.appendingPathComponent(PondTransferJob.fileName)
+    }
+
     private nonisolated static func isPath(_ path: String, inside root: String) -> Bool {
         let root = root.hasSuffix("/") ? String(root.dropLast()) : root
         return path == root || path.hasPrefix(root + "/")
@@ -718,12 +913,6 @@ final class ManagedIndexStore: ObservableObject {
 }
 
 // MARK: - Background work (nonisolated, Sendable inputs/outputs)
-
-fileprivate enum ManagedTransferAction: Sendable {
-    case copyToDrive
-    case moveToDrive
-    case bringBack
-}
 
 private struct ScanInput: Sendable {
     var localRoot: URL
@@ -748,7 +937,7 @@ private struct ScanOutcome: Sendable {
 
 private struct TransferInput: Sendable {
     var entries: [PondManagedEntry]
-    var action: ManagedTransferAction
+    var action: PondTransferAction
     var localRoot: URL
     var driveRoot: URL?
     var localSources: [PickedSource]
@@ -1143,7 +1332,7 @@ extension ManagedIndexStore {
     /// Move's existing drive copy).
     fileprivate nonisolated static func sourceURL(
         for entry: PondManagedEntry,
-        action: ManagedTransferAction,
+        action: PondTransferAction,
         input: TransferInput
     ) throws -> (url: URL, accessing: URL?) {
         switch action {

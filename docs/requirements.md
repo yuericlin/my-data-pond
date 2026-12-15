@@ -278,3 +278,32 @@ authorization answer and the library is read through PhotoKit.
   video rows carry a play badge. Thumbnails load lazily for
   visible rows only, are cached in memory, and scanning does no
   thumbnail work. (Eligibility unit-tested.)
+- **REQ-MI-13** Transfer progress, pause, and resume: batch
+  Copy/Move/Bring Back runs as a **persistent job**, one file at
+  a time, saved (versioned JSON in Application Support) after
+  every file. A **progress card** replaces the bare spinner:
+  action name, byte progress bar and percent, "312 of 1,684
+  files · 412 MB of 2.1 GB", the current file's name and
+  thumbnail, smoothed speed and time remaining, and
+  failed/skipped counts so far. **Pause** and **Cancel** take
+  effect after the current file finishes — never mid-file, so
+  no partial copies; Cancel keeps completed files and drops
+  the rest. Pausing, quitting the app, or unplugging the drive (auto-pause)
+  leaves the job saved: on return, a banner offers **Resume
+  \<action\> — N files remaining** (Resume/Discard) once the
+  same drive is connected, or says to connect that drive
+  first. Files that vanished or became ineligible while paused
+  are skipped and counted. The index is checkpointed during
+  the job (every 10 files or 2 seconds, and at every stopping
+  point), so completed files already show Synced/Remote even
+  if the job is never resumed. Only one job at a time: starting
+  another action while one is paused is refused with guidance
+  to resume or discard it. Move semantics are unchanged
+  (REQ-MI-4): each iPhone copy is deleted only after its drive
+  copy verifies; Photos assets are deleted in one PhotoKit
+  request per stopping point (pause/cancel/finish — one system
+  confirmation per chunk), verified-but-not-yet-deleted assets
+  are recorded in the job so a kill mid-Move still deletes
+  them on resume, and cancelling the system confirmation
+  leaves those files Synced (partial, nothing lost).
+  (Job model/progress/rate/summary unit-tested.)

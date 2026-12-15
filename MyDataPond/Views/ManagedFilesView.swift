@@ -87,6 +87,7 @@ struct ManagedFilesView: View {
             if !selectedIDs.isEmpty {
                 selectionBar
             }
+            transferCard
             list
         }
         .navigationTitle("Managed Files")
@@ -111,7 +112,7 @@ struct ManagedFilesView: View {
             }
         }
         .overlay {
-            if store.isBusy {
+            if store.isBusy && store.activeTransfer == nil {
                 ProgressView()
                     .padding()
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -280,6 +281,126 @@ struct ManagedFilesView: View {
         .accessibilityAction(named: "Filter") { activeSheet = .filter(field) }
     }
 
+    // MARK: - Transfer progress / resume (REQ-MI-13)
+
+    /// Progress card for a running job: action, byte bar,
+    /// files/bytes counts, current file with thumbnail, speed
+    /// and ETA, failed/skipped so far, Pause/Cancel. Pause and
+    /// Cancel take effect after the current file finishes.
+    @ViewBuilder
+    private var transferCard: some View {
+        if let active = store.activeTransfer {
+            let job = active.job
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label(job.action.label, systemImage: "arrow.up.arrow.down")
+                        .font(.headline)
+                    Spacer()
+                    Text("\(Int((job.fractionComplete * 100).rounded()))%")
+                        .font(.headline)
+                        .monospacedDigit()
+                }
+                ProgressView(value: job.fractionComplete)
+                Text("\(job.processedFiles) of \(job.totalFiles) files · \(PondFormat.byteSize(job.processedBytes)) of \(PondFormat.byteSize(job.totalBytes))")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                if let current = active.currentEntry {
+                    HStack(spacing: 10) {
+                        ManagedThumbnailView(entry: current)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(current.name)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                            Text(PondFormat.byteSize(current.size))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                }
+                HStack(spacing: 12) {
+                    if let rate = active.rate.bytesPerSecond {
+                        Text("\(PondFormat.byteSize(Int64(rate)))/s")
+                            .monospacedDigit()
+                    }
+                    if let eta = active.rate.etaText(
+                        remainingBytes: job.remainingBytes) {
+                        Text(eta)
+                    }
+                    if job.failedCount > 0 {
+                        Text("\(job.failedCount) failed")
+                            .foregroundStyle(.red)
+                    }
+                    if job.skippedCount > 0 {
+                        Text("\(job.skippedCount) skipped")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .font(.footnote)
+                HStack(spacing: 12) {
+                    Button {
+                        store.pauseTransfer()
+                    } label: {
+                        Label(
+                            active.pauseRequested ? "Pausing…" : "Pause",
+                            systemImage: "pause.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(active.pauseRequested || active.cancelRequested)
+                    Button(role: .destructive) {
+                        store.cancelTransfer()
+                    } label: {
+                        Label(
+                            active.cancelRequested ? "Cancelling…" : "Cancel",
+                            systemImage: "xmark.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(active.cancelRequested)
+                }
+                Text("Pause or cancel takes effect after the current file finishes. Completed files are kept.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding()
+            .background(
+                Color.secondary.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+    }
+
+    /// Paused/unfinished job banner: Resume when its drive is
+    /// connected, guidance otherwise; Discard always available.
+    @ViewBuilder
+    private var resumeBanner: some View {
+        if store.activeTransfer == nil, let job = store.pendingJob {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(
+                    store.canResumePendingJob
+                        ? "Resume \(job.action.label) — \(job.remainingFiles) file(s) remaining (\(job.processedFiles) of \(job.totalFiles) done)."
+                        : "\(job.action.label) is paused with \(job.remainingFiles) file(s) remaining. Connect \(job.driveName) to resume.",
+                    systemImage: "pause.circle")
+                    .font(.footnote)
+                HStack(spacing: 12) {
+                    Button("Resume") {
+                        Task { await store.resumePendingJob() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!store.canResumePendingJob || store.isBusy)
+                    Button("Discard", role: .destructive) {
+                        store.discardPendingJob()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isBusy)
+                }
+            }
+        }
+    }
+
     /// REQ-MI-8: selection count, Select All (all filtered files,
     /// not just the visible page), Clear, and the three batch
     /// actions with eligible counts.
@@ -339,6 +460,7 @@ struct ManagedFilesView: View {
 
     private var list: some View {
         List {
+            resumeBanner
             photosBanner
             driveBanner
 

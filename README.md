@@ -55,7 +55,11 @@ NTFS drives do not mount on iPhone.
   multi-select actions — Copy to Drive, Move to Drive (removes the
   iPhone copy after the drive copy is verified), and Bring Back
   from Drive — one local and one remote copy at most, originals
-  stay in place unless you move them
+  stay in place unless you move them. Batch actions show a
+  progress card (files/bytes, current file, speed, time
+  remaining) with Pause/Cancel, and an unfinished job can be
+  resumed next time — even after quitting the app or unplugging
+  the drive
 - Graceful handling when the drive is unplugged
 
 ## Build from source
