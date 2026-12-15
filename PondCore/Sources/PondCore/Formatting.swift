@@ -22,6 +22,16 @@ public enum PondFormat {
         return String(format: "%.1f %@", rounded, units[unitIndex])
     }
 
+    /// REQ-DR-3: pick free capacity from candidate readings, in order.
+    /// External FAT/exFAT volumes report 0/nil for the important-usage
+    /// reading, so the first positive candidate wins; 0 if none do.
+    public static func freeCapacity(candidates: [Int64?]) -> Int64 {
+        for candidate in candidates {
+            if let candidate, candidate > 0 { return candidate }
+        }
+        return 0
+    }
+
     /// REQ-DR-3: fraction of capacity in use, clamped to 0...1.
     /// Returns 0 when the total is unknown (<= 0).
     public static func capacityFraction(used: Int64, total: Int64) -> Double {

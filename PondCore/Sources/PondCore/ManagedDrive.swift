@@ -1,0 +1,45 @@
+import Foundation
+
+/// REQ-DR-5: a drive with a `.my-data-pond` folder at its root is a
+/// managed drive. The folder holds `drive.json` metadata and is never
+/// shown in listings or search (REQ-DR-7).
+public enum PondManagedDrive {
+    public static let folderName = ".my-data-pond"
+    public static let metadataFileName = "drive.json"
+
+    /// Case-insensitive: FAT/exFAT volumes do not preserve case reliably.
+    public static func isManagedFolderName(_ name: String) -> Bool {
+        name.caseInsensitiveCompare(folderName) == .orderedSame
+    }
+
+    /// REQ-DR-6: stable per-drive key for remembering the ask-once
+    /// answer. Volume UUID when iOS provides one, else name + capacity.
+    public static func identityKey(volumeUUID: String?, name: String, totalCapacity: Int64) -> String {
+        if let volumeUUID, !volumeUUID.isEmpty {
+            return "uuid:\(volumeUUID.lowercased())"
+        }
+        return "name:\(name.lowercased())|\(totalCapacity)"
+    }
+
+    /// Contents of `.my-data-pond/drive.json`.
+    public struct Metadata: Codable, Equatable {
+        public var driveID: String
+        public var displayName: String
+        /// ISO 8601 timestamp of when the drive became managed.
+        public var managedAt: String
+
+        public init(driveID: String, displayName: String, managedAt: String) {
+            self.driveID = driveID
+            self.displayName = displayName
+            self.managedAt = managedAt
+        }
+
+        public static func new(displayName: String, now: Date = Date()) -> Metadata {
+            Metadata(
+                driveID: UUID().uuidString,
+                displayName: displayName,
+                managedAt: ISO8601DateFormatter().string(from: now)
+            )
+        }
+    }
+}

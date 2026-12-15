@@ -28,11 +28,15 @@ NTFS drives do not mount on iPhone.
 - Recursive search within a folder, sort by name/date/size (folders first)
 - Quick Look preview for documents, photos, video, and more
 - Rename, move, delete (with confirmation), create folders
-- Copy files between the drive and the app's On My iPhone folder, which
+- Copy files between the drive and the app's MyDataPond folder, which
   also appears in the Files app; copies never overwrite — a colliding
   name becomes "name 2.ext"
+- Browse Photos (Recents and albums), copy original photos/videos to
+  the drive, and save image/video files from the drive back to Photos
 - Import files/folders from the iPhone into the current drive folder
 - Share files through the system share sheet
+- Managed drives: a hidden `.my-data-pond` folder marks a drive as
+  managed by My Data Pond (asked once per drive, never re-asked)
 - Graceful handling when the drive is unplugged
 
 ## Build from source

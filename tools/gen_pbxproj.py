@@ -10,7 +10,7 @@ import re
 import uuid
 
 MARKETING_VERSION = "1.0"
-CURRENT_PROJECT_VERSION = "1"
+CURRENT_PROJECT_VERSION = "2"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "MyDataPond.xcodeproj", "project.pbxproj")
@@ -35,9 +35,11 @@ sources = [
     "MyDataPond/MyDataPondApp.swift",
     "MyDataPond/Services/DriveStore.swift",
     "MyDataPond/Services/FileOperations.swift",
+    "MyDataPond/Services/PhotosService.swift",
     "MyDataPond/Views/HomeView.swift",
     "MyDataPond/Views/FolderBrowserView.swift",
     "MyDataPond/Views/MovePickerView.swift",
+    "MyDataPond/Views/PhotosView.swift",
     "MyDataPond/Views/Pickers.swift",
 ]
 resources = [

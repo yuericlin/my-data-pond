@@ -104,6 +104,57 @@ final class PondCoreTests: XCTestCase {
         XCTAssertEqual(PondFormat.byteSize(64_000_000_000), "64 GB")
     }
 
+    // REQ-DR-3 regression: important-usage reading is 0 on external
+    // FAT/exFAT drives; a later positive reading must win.
+    func testREQ_DR_3_freeCapacityCandidates() {
+        XCTAssertEqual(PondFormat.freeCapacity(candidates: [3_000_000_000, 0]), 3_000_000_000)
+        XCTAssertEqual(PondFormat.freeCapacity(candidates: [0, nil, 3_000_000_000]), 3_000_000_000)
+        XCTAssertEqual(PondFormat.freeCapacity(candidates: [0, nil]), 0)
+        XCTAssertEqual(PondFormat.freeCapacity(candidates: []), 0)
+    }
+
+    // REQ-PH-5: media classification for Save to Photos.
+    func testREQ_PH_5_mediaKind() {
+        XCTAssertEqual(PondMedia.kind(forFileName: "IMG_0001.HEIC"), .image)
+        XCTAssertEqual(PondMedia.kind(forFileName: "photo.jpg"), .image)
+        XCTAssertEqual(PondMedia.kind(forFileName: "clip.MOV"), .video)
+        XCTAssertEqual(PondMedia.kind(forFileName: "movie.mp4"), .video)
+        XCTAssertNil(PondMedia.kind(forFileName: "notes.txt"))
+        XCTAssertNil(PondMedia.kind(forFileName: "archive.zip"))
+        XCTAssertNil(PondMedia.kind(forFileName: "README"))
+        XCTAssertNil(PondMedia.kind(forFileName: ".hidden"))
+        XCTAssertNil(PondMedia.kind(forFileName: "Photos"))
+    }
+
+    // REQ-DR-5/7: managed folder name, case-insensitive for FAT/exFAT.
+    func testREQ_DR_5_managedFolderName() {
+        XCTAssertTrue(PondManagedDrive.isManagedFolderName(".my-data-pond"))
+        XCTAssertTrue(PondManagedDrive.isManagedFolderName(".MY-DATA-POND"))
+        XCTAssertFalse(PondManagedDrive.isManagedFolderName("my-data-pond"))
+        XCTAssertFalse(PondManagedDrive.isManagedFolderName(".my-data-pond2"))
+    }
+
+    // REQ-DR-6: identity key prefers volume UUID, else name + capacity.
+    func testREQ_DR_6_identityKey() {
+        XCTAssertEqual(
+            PondManagedDrive.identityKey(volumeUUID: "ABC-123", name: "USB", totalCapacity: 100),
+            "uuid:abc-123")
+        XCTAssertEqual(
+            PondManagedDrive.identityKey(volumeUUID: nil, name: "USB", totalCapacity: 100),
+            "name:usb|100")
+        XCTAssertEqual(
+            PondManagedDrive.identityKey(volumeUUID: "", name: "USB", totalCapacity: 100),
+            "name:usb|100")
+    }
+
+    // REQ-DR-5: drive.json metadata round-trips.
+    func testREQ_DR_5_metadataRoundTrip() throws {
+        let metadata = PondManagedDrive.Metadata(
+            driveID: "id-1", displayName: "USB", managedAt: "2026-12-15T00:00:00Z")
+        let data = try JSONEncoder().encode(metadata)
+        XCTAssertEqual(try JSONDecoder().decode(PondManagedDrive.Metadata.self, from: data), metadata)
+    }
+
     // REQ-DR-3: capacity fraction clamping.
     func testREQ_DR_3_capacityFraction() {
         XCTAssertEqual(PondFormat.capacityFraction(used: 50, total: 100), 0.5, accuracy: 0.0001)

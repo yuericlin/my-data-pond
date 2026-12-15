@@ -27,12 +27,28 @@ iPhone and iPad (iOS 17+).
   and when the app becomes active, without asking again. A stale bookmark
   is refreshed when possible.
 - **REQ-DR-3** Capacity: home shows the drive name, a capacity bar, and
-  free-of-total space from `volumeTotalCapacityKey` /
-  `volumeAvailableCapacityForImportantUsageKey`. (Formatting/fraction
+  free-of-total space from `volumeTotalCapacityKey` and the first
+  positive of `volumeAvailableCapacityKey`, important/opportunistic-usage
+  readings, and filesystem free size (important-usage reads 0 on external
+  FAT/exFAT volumes). Drive name from `volumeNameKey` when present.
+  (Formatting/fraction
   logic is unit-tested in PondCore.)
 - **REQ-DR-4** Removal: if the drive disappears, the app shows an
   "unavailable" state with Select Drive Again / Forget This Drive instead
   of crashing or showing stale contents. Forget clears the bookmark.
+- **REQ-DR-5** Managed drive: a `.my-data-pond` folder at the drive
+  root marks the drive as managed by My Data Pond. It holds
+  `drive.json` (drive ID, display name, managed date); a folder
+  without `drive.json` is still managed and the file is filled in
+  best-effort. Home shows a "Managed by My Data Pond" badge.
+- **REQ-DR-6** Ask once: connecting an unmanaged drive asks once
+  ("Manage this drive with My Data Pond?"); the answer is remembered
+  per drive (volume UUID, else name + capacity). Declining shows
+  "Not managed" with a Manage button to opt in later; it never
+  re-asks for that drive.
+- **REQ-DR-7** The `.my-data-pond` folder never appears in listings,
+  search, or folder pickers (explicit exclusion, case-insensitive —
+  dotfile hiding is not guaranteed on FAT/exFAT).
 
 ## REQ-BR — Browse, search, sort, preview
 
@@ -63,22 +79,51 @@ iPhone and iPad (iOS 17+).
 
 ## REQ-CP — Copy and import
 
-- **REQ-CP-1** Copy to iPhone (drive → app folder) and Copy to Drive
-  (app folder → drive root, disabled with no drive connected).
+- **REQ-CP-1** Copy to MyDataPond (drive → app folder) and Copy to
+  Drive (app folder → drive root, disabled with no drive connected).
 - **REQ-CP-2** Copies never overwrite: on collision the destination gets
   a unique name ("name 2.ext"). (Unit-tested.)
 - **REQ-CP-3** Import from iPhone: document picker, multiple selection,
   files or folders, copied into the current folder with unique names;
   security-scoped access held per picked URL only for the copy.
 - **REQ-CP-4** Share: files can be shared via the system share sheet.
-- **REQ-CP-5** The on-iPhone folder (Documents/MyDataPond) is shared with
-  the Files app (`UIFileSharingEnabled`,
-  `LSSupportsOpeningDocumentsInPlace`).
+- **REQ-CP-5** The MyDataPond folder (Documents/MyDataPond, shown in
+  Files under On My iPhone) is shared with the Files app
+  (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`).
+
+## REQ-PH — Photos
+
+Photos is not a folder, so there is no bookmark: iOS remembers the
+authorization answer and the library is read through PhotoKit.
+
+- **REQ-PH-1** Remembered access: first opening Photos requests
+  read/write authorization once. Full and limited access browse
+  normally (limited shows a banner explaining only selected photos are
+  visible, with Settings guidance); denied/restricted shows a plain
+  explanation and an Open Settings button. Returning from Settings
+  re-checks the status.
+- **REQ-PH-2** Browse: Recents plus user albums (title and count),
+  newest first, thumbnail grid with selection checkmarks and video
+  durations; multi-select with a selected count and Clear.
+- **REQ-PH-3** Copy out: selected photos/videos copy as their original
+  files (HEIC/MOV etc., Live Photos include the paired video; iCloud
+  originals may download) to a folder picked on the connected drive
+  (disabled with an explanation when no drive is connected) or to the
+  MyDataPond folder. Original filenames, unique-named on collision
+  (REQ-CP-2); partial failures report how many copied.
+- **REQ-PH-4** Save to Photos: image/video files in the drive or
+  MyDataPond folder offer Save to Photos in the context menu, adding
+  the file to the Photos library (add-only authorization requested if
+  undecided; denial explains where to allow it).
+- **REQ-PH-5** Save to Photos is offered only when the file's UTType
+  conforms to image/movie; the extension table behind it is
+  unit-tested in PondCore.
 
 ## REQ-UI — Interface
 
 - **REQ-UI-1** Home: drive card or connect empty state explaining the
-  plug-in → Connect → select-root flow, plus the On My iPhone entry.
+  plug-in → Connect → select-root flow, plus the iPhone section with
+  Photos and MyDataPond entries.
 - **REQ-UI-2** No hard-coded font sizes: semantic text styles /
   `@ScaledMetric` only, so Dynamic Type works.
 - **REQ-UI-3** Universal app: iPhone portrait, iPad all orientations.
