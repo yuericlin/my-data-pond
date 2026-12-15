@@ -20,6 +20,7 @@ final class ManagedIndexTests: XCTestCase {
         id: String = UUID().uuidString,
         name: String = "cat.jpg",
         size: Int64 = 100,
+        created: TimeInterval? = nil,
         modified: TimeInterval = 1_699_000_000,
         type: String = "jpg",
         sha256: String? = nil,
@@ -28,6 +29,7 @@ final class ManagedIndexTests: XCTestCase {
     ) -> PondManagedEntry {
         PondManagedEntry(
             id: id, name: name, size: size,
+            created: created.map { Date(timeIntervalSince1970: $0) },
             modified: Date(timeIntervalSince1970: modified),
             type: type, sha256: sha256,
             local: local, remote: remote,
@@ -98,8 +100,10 @@ final class ManagedIndexTests: XCTestCase {
                 local: location(path: "cat.jpg"),
                 remote: location(kind: .pickedFolder, sourceID: "s1", root: "Photos", path: "Photos/cat.jpg"))])
         let data = try PondManagedIndex.encode(file)
-        let json = String(decoding: data, as: UTF8.self)
-        XCTAssertTrue(json.contains("\"version\" : 1"))
+        // Spacing-agnostic: pretty-print colon spacing differs
+        // between Apple and Linux Foundation versions.
+        let object = try JSONSerialization.jsonObject(with: data)
+        XCTAssertEqual((object as? [String: Any])?["version"] as? Int, 1)
         let decoded = PondManagedIndex.decode(data)
         XCTAssertEqual(decoded?.version, 1)
         XCTAssertEqual(decoded?.entries.count, 1)
@@ -258,5 +262,84 @@ final class ManagedIndexTests: XCTestCase {
             PondManagedIndex.moveToDriveEligible(all, selectedIDs: ["r", "m"]).count, 0)
         XCTAssertEqual(
             PondManagedIndex.bringBackEligible(all, selectedIDs: ["l", "s"]).count, 0)
+    }
+
+    // REQ-MI-9: long-press column filters, AND-combined; empty
+    // filter matches everything.
+    func testREQ_MI_9_columnFilters() {
+        let day: TimeInterval = 86_400
+        let base: TimeInterval = 1_699_000_000
+        let photos = location(kind: .pickedFolder, sourceID: "p", root: "Photos", path: "cat.jpg")
+        let a = entry(id: "a", name: "Résumé.pdf", size: 500, created: base,
+                      type: "pdf", local: location(path: "Résumé.pdf"))
+        let b = entry(id: "b", name: "cat.jpg", size: 2_000_000, created: base + day,
+                      type: "jpg", local: photos, remote: location(path: "cat.jpg"))
+        let c = entry(id: "c", name: "dog.jpg", size: 3_000_000, created: base + 2 * day,
+                      type: "jpg", remote: location(path: "dog.jpg"))
+        let d = entry(id: "d", name: "notes.txt", size: 50,
+                      type: "txt", local: location(path: "notes.txt"))
+        let all = [a, b, c, d]
+        func ids(_ filter: PondManagedFilter) -> [String] {
+            PondManagedIndex.apply(filter, to: all).map(\.id)
+        }
+
+        XCTAssertEqual(ids(PondManagedFilter()), ["a", "b", "c", "d"])
+
+        var byName = PondManagedFilter(); byName.nameSubstring = "resume"
+        XCTAssertEqual(ids(byName), ["a"]) // diacritic-insensitive
+
+        var byType = PondManagedFilter(); byType.types = ["JPG", "PDF"]
+        XCTAssertEqual(ids(byType), ["a", "b", "c"])
+
+        // Single day (inclusive bounds) and range; no created date
+        // (d) never matches an active time filter.
+        var oneDay = PondManagedFilter()
+        oneDay.createdFrom = Date(timeIntervalSince1970: base + day)
+        oneDay.createdTo = Date(timeIntervalSince1970: base + day)
+        XCTAssertEqual(ids(oneDay), ["b"])
+        var range = PondManagedFilter()
+        range.createdFrom = Date(timeIntervalSince1970: base)
+        range.createdTo = Date(timeIntervalSince1970: base + day)
+        XCTAssertEqual(ids(range), ["a", "b"])
+        var fromOnly = PondManagedFilter()
+        fromOnly.createdFrom = Date(timeIntervalSince1970: base + day)
+        XCTAssertEqual(ids(fromOnly), ["b", "c"])
+
+        var byStatus = PondManagedFilter(); byStatus.statuses = [.synced, .remote]
+        XCTAssertEqual(ids(byStatus), ["b", "c"])
+
+        // Location matches either copy's label.
+        var byLocation = PondManagedFilter(); byLocation.locations = ["Drive MyDataPond"]
+        XCTAssertEqual(ids(byLocation), ["b", "c"])
+        byLocation.locations = ["iPhone Photos"]
+        XCTAssertEqual(ids(byLocation), ["b"])
+
+        var bySize = PondManagedFilter()
+        bySize.minSize = 1_000_000; bySize.maxSize = 2_000_000
+        XCTAssertEqual(ids(bySize), ["b"]) // bounds inclusive
+
+        // AND combination across columns.
+        var combined = PondManagedFilter()
+        combined.types = ["JPG"]
+        combined.statuses = [.remote]
+        combined.nameSubstring = "dog"
+        XCTAssertEqual(ids(combined), ["c"])
+        combined.nameSubstring = "cat"
+        XCTAssertEqual(ids(combined), [])
+
+        // Active-count indicators per column.
+        XCTAssertEqual(byType.activeCount(for: .type), 2)
+        XCTAssertEqual(byName.activeCount(for: .name), 1)
+        XCTAssertEqual(PondManagedFilter().activeCount(for: .status), 0)
+        XCTAssertTrue(PondManagedFilter().isEmpty)
+        XCTAssertFalse(bySize.isEmpty)
+
+        // Distinct checklist values with counts.
+        XCTAssertEqual(
+            PondManagedIndex.distinctTypes(all).map { "\($0.label):\($0.count)" },
+            ["JPG:2", "PDF:1", "TXT:1"])
+        XCTAssertEqual(
+            PondManagedIndex.distinctLocations(all).map { "\($0.label):\($0.count)" },
+            ["Drive MyDataPond:2", "iPhone MyDataPond:2", "iPhone Photos:1"])
     }
 }

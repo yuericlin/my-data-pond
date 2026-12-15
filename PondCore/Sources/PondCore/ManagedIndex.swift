@@ -1,6 +1,6 @@
 import Foundation
 
-/// REQ-MI-1...REQ-MI-8: the managed-files index.
+/// REQ-MI-1...REQ-MI-9: the managed-files index.
 ///
 /// One logical file has at most two copies: one local (iPhone) and one
 /// remote (managed USB drive). Existing files are indexed in place; a
@@ -181,6 +181,16 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         return parts.joined(separator: " · ")
     }
 
+    /// REQ-MI-9: filterable location labels, one per copy, e.g.
+    /// "iPhone MyDataPond" / "Drive Photos" (side + root name, not
+    /// the full path, so the checklist stays short).
+    public var locationLabels: [String] {
+        var labels: [String] = []
+        if let local { labels.append("iPhone \(local.rootName)") }
+        if let remote { labels.append("Drive \(remote.rootName)") }
+        return labels
+    }
+
     public func location(on side: PondManagedSide) -> PondManagedLocation? {
         side == .local ? local : remote
     }
@@ -261,6 +271,87 @@ public enum PondManagedSortField: String, CaseIterable, Sendable {
     }
 }
 
+
+/// REQ-MI-9: long-press column filters on the sort bar. Every set
+/// field must match (AND), on top of the keyword search. An empty
+/// filter matches everything.
+public struct PondManagedFilter: Equatable, Sendable {
+    /// Case/diacritic-insensitive substring of the name.
+    public var nameSubstring: String = ""
+    /// Selected `typeLabel` values (e.g. "JPG", "PDF").
+    public var types: Set<String> = []
+    /// Inclusive created-date bounds. A single day is
+    /// start-of-day...end-of-day; either bound may be open.
+    /// Entries with no created date never match an active bound.
+    public var createdFrom: Date?
+    public var createdTo: Date?
+    public var statuses: Set<PondManagedStatus> = []
+    /// Selected `locationLabels`; an entry matches when either
+    /// copy's label is selected.
+    public var locations: Set<String> = []
+    /// Inclusive size bounds in bytes; nil is unbounded.
+    public var minSize: Int64?
+    public var maxSize: Int64?
+
+    public init() {}
+
+    public var isEmpty: Bool {
+        nameSubstring.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && types.isEmpty
+            && createdFrom == nil && createdTo == nil
+            && statuses.isEmpty
+            && locations.isEmpty
+            && minSize == nil && maxSize == nil
+    }
+
+    /// Number of selected values for one sort-bar column (0 = the
+    /// column has no active filter); drives the button indicator.
+    public func activeCount(for field: PondManagedSortField) -> Int {
+        switch field {
+        case .name:
+            return nameSubstring.trimmingCharacters(
+                in: .whitespacesAndNewlines).isEmpty ? 0 : 1
+        case .time:
+            return (createdFrom == nil && createdTo == nil) ? 0 : 1
+        case .type:
+            return types.count
+        case .size:
+            return (minSize == nil && maxSize == nil) ? 0 : 1
+        case .status:
+            return statuses.count
+        case .location:
+            return locations.count
+        }
+    }
+
+    public func matches(_ entry: PondManagedEntry) -> Bool {
+        if !PondSearch.matches(name: entry.name, query: nameSubstring) {
+            return false
+        }
+        if !types.isEmpty && !types.contains(entry.typeLabel) {
+            return false
+        }
+        if createdFrom != nil || createdTo != nil {
+            guard let created = entry.created else { return false }
+            // Normalize a reversed range instead of matching nothing.
+            let lower = min(createdFrom ?? createdTo!, createdTo ?? createdFrom!)
+            let upper = max(createdFrom ?? createdTo!, createdTo ?? createdFrom!)
+            if createdFrom != nil && created < lower { return false }
+            if createdTo != nil && created > upper { return false }
+        }
+        if !statuses.isEmpty && !statuses.contains(entry.status) {
+            return false
+        }
+        if !locations.isEmpty
+            && Set(entry.locationLabels).isDisjoint(with: locations) {
+            return false
+        }
+        if let minSize, entry.size < minSize { return false }
+        if let maxSize, entry.size > maxSize { return false }
+        return true
+    }
+}
+
 public enum PondManagedIndex {
     /// REQ-MI-3: the main view shows this many filtered files by
     /// default; Load More adds another page each tap.
@@ -279,7 +370,21 @@ public enum PondManagedIndex {
     /// does not understand; callers then rebuild from a scan.
     public static func decode(_ data: Data) -> PondManagedIndexFile? {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        // Accept ISO-8601 with or without fractional seconds:
+        // encoders differ across platforms/Foundation versions, and
+        // the plain .iso8601 strategy rejects fractional seconds.
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            let plain = ISO8601DateFormatter()
+            if let date = plain.date(from: text) { return date }
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = fractional.date(from: text) { return date }
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Not an ISO-8601 date: \(text)"))
+        }
         guard let file = try? decoder.decode(PondManagedIndexFile.self, from: data),
               file.version == PondManagedIndexFile.currentVersion
         else { return nil }
@@ -302,7 +407,7 @@ public enum PondManagedIndex {
         if let aHash, let bHash, !aHash.isEmpty, aHash == bHash, aSize == bSize {
             return true
         }
-        return aName.caseInsensitiveCompare(bName) == .orderedSame
+        return aName.lowercased() == bName.lowercased()
             && aSize == bSize
             && abs(aModified.timeIntervalSince(bModified)) <= 2
     }
@@ -486,6 +591,44 @@ public enum PondManagedIndex {
             PondSearch.matches(name: $0.name, query: trimmed)
                 || PondSearch.matches(name: $0.locationText, query: trimmed)
         }
+    }
+
+    /// REQ-MI-9: apply the long-press column filters (AND).
+    public static func apply(
+        _ filter: PondManagedFilter,
+        to entries: [PondManagedEntry]
+    ) -> [PondManagedEntry] {
+        if filter.isEmpty { return entries }
+        return entries.filter { filter.matches($0) }
+    }
+
+    /// REQ-MI-9: distinct type labels present, with counts, for the
+    /// Type filter checklist. Sorted by label.
+    public static func distinctTypes(
+        _ entries: [PondManagedEntry]
+    ) -> [(label: String, count: Int)] {
+        distinctCounts(entries.map(\.typeLabel))
+    }
+
+    /// REQ-MI-9: distinct location labels present, with counts (an
+    /// entry with two copies counts once under each label), for the
+    /// Location filter checklist. Sorted by label.
+    public static func distinctLocations(
+        _ entries: [PondManagedEntry]
+    ) -> [(label: String, count: Int)] {
+        distinctCounts(entries.flatMap(\.locationLabels))
+    }
+
+    private static func distinctCounts(
+        _ labels: [String]
+    ) -> [(label: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for label in labels { counts[label, default: 0] += 1 }
+        return counts
+            .map { (label: $0.key, count: $0.value) }
+            .sorted {
+                PondSort.compareNames($0.label, $1.label) == .orderedAscending
+            }
     }
 
     public static func sorted(

@@ -201,3 +201,18 @@ authorization answer and the library is read through PhotoKit.
   Local/Synced/Missing for Bring Back), and report a summary
   including skipped, partial (copied but iPhone copy not removed),
   and failed files. (Eligibility filtering unit-tested.)
+- **REQ-MI-9** Long-press column filters: on the sort bar, tap
+  sorts (tap again flips) and **long-press opens that column's
+  filter sheet**. Name: case/diacritic-insensitive substring.
+  Type: multi-choice checklist of types present, with counts.
+  Time: created date as a single day or a from–to range (inclusive;
+  files with no created date are excluded while active). Size:
+  min–max MB range, empty field unbounded. Status: multi-choice
+  Local/Remote/Synced/Missing. Location: multi-choice of location
+  labels present (side + root, e.g. "Drive Photos"), with counts;
+  a file matches when either copy's label is selected. Filters
+  AND-combine with each other and the keyword search; a button with
+  an active filter shows a funnel + count; Clear Filters (and
+  per-sheet clear) removes them; any filter change resets paging
+  to the top 100, and Select All still means all filtered files.
+  (Filter model/apply/distinct-counts unit-tested.)

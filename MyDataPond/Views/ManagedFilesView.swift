@@ -1,8 +1,9 @@
 import SwiftUI
 import PondCore
 
-/// Managed Files main view (REQ-MI-3, REQ-MI-8): keyword search,
-/// horizontal sort bar, top 100 with Load More, status pills, and
+/// Managed Files main view (REQ-MI-3, REQ-MI-8, REQ-MI-9): keyword
+/// search, horizontal sort bar (tap sorts, long-press filters the
+/// column), top 100 with Load More, status pills, and
 /// multi-selection with batch Copy to Drive / Move to Drive /
 /// Bring Back from Drive.
 struct ManagedFilesView: View {
@@ -19,10 +20,16 @@ struct ManagedFilesView: View {
     /// Selection awaiting Move to Drive confirmation (REQ-MI-4:
     /// moving removes the iPhone copies, so it always confirms).
     @State private var pendingMoveIDs: Set<String>?
+    /// REQ-MI-9: long-press column filters, AND-combined with the
+    /// keyword search.
+    @State private var columnFilter = PondManagedFilter()
+    @State private var filterField: PondManagedSortField?
 
     private var filtered: [PondManagedEntry] {
         PondManagedIndex.sorted(
-            PondManagedIndex.filter(store.entries, query: searchText),
+            PondManagedIndex.apply(
+                columnFilter,
+                to: PondManagedIndex.filter(store.entries, query: searchText)),
             by: sortField,
             ascending: sortAscending)
     }
@@ -96,6 +103,17 @@ struct ManagedFilesView: View {
         .onChange(of: searchText) { _, _ in
             limit = PondManagedIndex.pageSize
         }
+        .onChange(of: columnFilter) { _, _ in
+            limit = PondManagedIndex.pageSize
+        }
+        .sheet(isPresented: filterSheetBinding) {
+            if let filterField {
+                ManagedFilterSheet(
+                    field: filterField,
+                    filter: $columnFilter,
+                    entries: store.entries)
+            }
+        }
         .sheet(item: previewBinding) { item in
             QuickLookPreview(url: item.url)
                 .ignoresSafeArea()
@@ -157,35 +175,26 @@ struct ManagedFilesView: View {
         .padding(.top, 8)
     }
 
-    /// REQ-MI-3: horizontal slide/tap sort bar. Tapping the active
-    /// field flips direction; changing sort resets to the top 100.
+    /// REQ-MI-3/REQ-MI-9: horizontal slide/tap sort bar. Tap sorts
+    /// (tapping the active field flips direction); long-press opens
+    /// that column's filter sheet. Changing sort or filter resets
+    /// to the top 100. A funnel + count marks an active filter.
     private var sortBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(PondManagedSortField.allCases, id: \.self) { field in
+                    sortButton(field)
+                }
+                if !columnFilter.isEmpty {
                     Button {
-                        if sortField == field {
-                            sortAscending.toggle()
-                        } else {
-                            sortField = field
-                            sortAscending = true
-                        }
-                        limit = PondManagedIndex.pageSize
+                        columnFilter = PondManagedFilter()
                     } label: {
-                        HStack(spacing: 4) {
-                            Text(field.label)
-                            if sortField == field {
-                                Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
-                                    .imageScale(.small)
-                            }
-                        }
-                        .font(.subheadline)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            sortField == field ? Color.accentColor : Color.secondary.opacity(0.15),
-                            in: Capsule())
-                        .foregroundStyle(sortField == field ? Color.white : Color.primary)
+                        Label("Clear Filters", systemImage: "line.3.horizontal.decrease.circle.fill")
+                            .font(.subheadline)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.red.opacity(0.15), in: Capsule())
+                            .foregroundStyle(Color.red)
                     }
                     .buttonStyle(.plain)
                 }
@@ -193,6 +202,50 @@ struct ManagedFilesView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
+    }
+
+    private func sortButton(_ field: PondManagedSortField) -> some View {
+        let active = columnFilter.activeCount(for: field)
+        return HStack(spacing: 4) {
+            Text(field.label)
+            if sortField == field {
+                Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
+                    .imageScale(.small)
+            }
+            if active > 0 {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                    .imageScale(.small)
+                Text("\(active)")
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            sortField == field ? Color.accentColor : Color.secondary.opacity(0.15),
+            in: Capsule())
+        .foregroundStyle(sortField == field ? Color.white : Color.primary)
+        .contentShape(Capsule())
+        // Tap and long-press are mutually exclusive here: a quick
+        // tap sorts, holding opens the filter sheet, and a
+        // horizontal drag scrolls the bar instead of either.
+        .onTapGesture {
+            if sortField == field {
+                sortAscending.toggle()
+            } else {
+                sortField = field
+                sortAscending = true
+            }
+            limit = PondManagedIndex.pageSize
+        }
+        .onLongPressGesture(minimumDuration: 0.45) {
+            filterField = field
+        }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(
+            "\(field.label), sort\(active > 0 ? ", filter active" : "")")
+        .accessibilityHint("Tap to sort. Long-press to filter.")
+        .accessibilityAction(named: "Filter") { filterField = field }
     }
 
     /// REQ-MI-8: selection count, Select All (all filtered files,
@@ -267,9 +320,9 @@ struct ManagedFilesView: View {
             }
 
             if page.total == 0 && !store.isBusy {
-                Text(searchText.isEmpty
+                Text(searchText.isEmpty && columnFilter.isEmpty
                     ? "No managed files yet. Files in the MyDataPond folders are managed automatically; add more folders or files in settings (gear)."
-                    : "No managed files match “\(searchText)”.")
+                    : "No managed files match the current search and filters.")
                     .foregroundStyle(.secondary)
             }
 
@@ -427,10 +480,276 @@ struct ManagedFilesView: View {
         )
     }
 
+    private var filterSheetBinding: Binding<Bool> {
+        Binding(
+            get: { filterField != nil },
+            set: { if !$0 { filterField = nil } }
+        )
+    }
+
     private var errorBinding: Binding<Bool> {
         Binding(
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
         )
+    }
+}
+
+/// REQ-MI-9: filter sheet for one sort-bar column, opened by
+/// long-pressing its button. Edits apply live (the list behind
+/// updates, paging resets to the top 100).
+private struct ManagedFilterSheet: View {
+    let field: PondManagedSortField
+    @Binding var filter: PondManagedFilter
+    let entries: [PondManagedEntry]
+    @Environment(\.dismiss) private var dismiss
+
+    // Time sheet state, seeded from the filter in init.
+    @State private var timeMode: TimeMode
+    @State private var singleDay: Date
+    @State private var rangeFrom: Date
+    @State private var rangeTo: Date
+    // Size sheet state (decimal MB text; empty = unbounded).
+    @State private var minMB: String
+    @State private var maxMB: String
+
+    private enum TimeMode: String, CaseIterable {
+        case any = "Any Time"
+        case day = "Single Day"
+        case range = "Date Range"
+    }
+
+    init(field: PondManagedSortField, filter: Binding<PondManagedFilter>, entries: [PondManagedEntry]) {
+        self.field = field
+        self._filter = filter
+        self.entries = entries
+        let current = filter.wrappedValue
+        let calendar = Calendar.current
+        if let from = current.createdFrom, let to = current.createdTo,
+           calendar.isDate(from, inSameDayAs: to) {
+            _timeMode = State(initialValue: .day)
+            _singleDay = State(initialValue: from)
+        } else if current.createdFrom != nil || current.createdTo != nil {
+            _timeMode = State(initialValue: .range)
+            _singleDay = State(initialValue: Date())
+        } else {
+            _timeMode = State(initialValue: .any)
+            _singleDay = State(initialValue: Date())
+        }
+        _rangeFrom = State(initialValue: current.createdFrom ?? Date())
+        _rangeTo = State(initialValue: current.createdTo ?? Date())
+        _minMB = State(initialValue: Self.mbText(current.minSize))
+        _maxMB = State(initialValue: Self.mbText(current.maxSize))
+    }
+
+    private static func mbText(_ bytes: Int64?) -> String {
+        guard let bytes else { return "" }
+        let mb = Double(bytes) / 1_000_000
+        return mb == mb.rounded() ? String(Int(mb)) : String(mb)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                content
+                Section {
+                    Button("Clear This Filter", role: .destructive) {
+                        clearThisFilter()
+                    }
+                    .disabled(filter.activeCount(for: field) == 0)
+                    if !filter.isEmpty {
+                        Button("Clear All Filters", role: .destructive) {
+                            filter = PondManagedFilter()
+                            timeMode = .any
+                            minMB = ""
+                            maxMB = ""
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Filter by \(field.label)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch field {
+        case .name:
+            Section("Name Contains") {
+                TextField("Substring", text: $filter.nameSubstring)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Text("Case- and accent-insensitive substring match.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        case .type:
+            checklist(
+                title: "Types",
+                options: PondManagedIndex.distinctTypes(entries),
+                isSelected: { filter.types.contains($0) },
+                toggle: { toggle($0, in: \.types) })
+        case .time:
+            Section("Created") {
+                Picker("When", selection: $timeMode) {
+                    ForEach(TimeMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: timeMode) { _, _ in applyTime() }
+                if timeMode == .day {
+                    DatePicker("Day", selection: $singleDay, displayedComponents: .date)
+                        .onChange(of: singleDay) { _, _ in applyTime() }
+                } else if timeMode == .range {
+                    DatePicker("From", selection: $rangeFrom, displayedComponents: .date)
+                        .onChange(of: rangeFrom) { _, _ in applyTime() }
+                    DatePicker("To", selection: $rangeTo, displayedComponents: .date)
+                        .onChange(of: rangeTo) { _, _ in applyTime() }
+                }
+                Text("Files with no created date are hidden while a time filter is on.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        case .size:
+            Section("Size (MB)") {
+                TextField("Minimum MB", text: $minMB)
+                    .keyboardType(.decimalPad)
+                    .onChange(of: minMB) { _, _ in applySize() }
+                TextField("Maximum MB", text: $maxMB)
+                    .keyboardType(.decimalPad)
+                    .onChange(of: maxMB) { _, _ in applySize() }
+                Text("Leave a field empty for no limit. 1 MB = 1,000,000 bytes.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        case .status:
+            checklist(
+                title: "Status",
+                options: PondManagedStatus.allCases.map { status in
+                    (label: status.label,
+                     count: entries.filter { $0.status == status }.count)
+                },
+                isSelected: { label in
+                    PondManagedStatus.allCases.first { $0.label == label }
+                        .map { filter.statuses.contains($0) } ?? false
+                },
+                toggle: { label in
+                    guard let status = PondManagedStatus.allCases
+                        .first(where: { $0.label == label }) else { return }
+                    if filter.statuses.contains(status) {
+                        filter.statuses.remove(status)
+                    } else {
+                        filter.statuses.insert(status)
+                    }
+                })
+        case .location:
+            checklist(
+                title: "Locations",
+                options: PondManagedIndex.distinctLocations(entries),
+                isSelected: { filter.locations.contains($0) },
+                toggle: { toggle($0, in: \.locations) })
+        }
+    }
+
+    private func checklist(
+        title: String,
+        options: [(label: String, count: Int)],
+        isSelected: @escaping (String) -> Bool,
+        toggle: @escaping (String) -> Void
+    ) -> some View {
+        Section(title) {
+            if options.isEmpty {
+                Text("Nothing to filter by yet.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(options, id: \.label) { option in
+                Button {
+                    toggle(option.label)
+                } label: {
+                    HStack {
+                        Image(systemName: isSelected(option.label)
+                            ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected(option.label)
+                                ? Color.accentColor : Color.secondary)
+                        Text(option.label)
+                            .foregroundStyle(Color.primary)
+                        Spacer()
+                        Text("\(option.count)")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func toggle(
+        _ label: String,
+        in keyPath: WritableKeyPath<PondManagedFilter, Set<String>>
+    ) {
+        if filter[keyPath: keyPath].contains(label) {
+            filter[keyPath: keyPath].remove(label)
+        } else {
+            filter[keyPath: keyPath].insert(label)
+        }
+    }
+
+    private func applyTime() {
+        let calendar = Calendar.current
+        switch timeMode {
+        case .any:
+            filter.createdFrom = nil
+            filter.createdTo = nil
+        case .day:
+            filter.createdFrom = calendar.startOfDay(for: singleDay)
+            filter.createdTo = calendar.date(
+                byAdding: DateComponents(day: 1, second: -1),
+                to: calendar.startOfDay(for: singleDay))
+        case .range:
+            let from = calendar.startOfDay(for: min(rangeFrom, rangeTo))
+            let toDay = calendar.startOfDay(for: max(rangeFrom, rangeTo))
+            filter.createdFrom = from
+            filter.createdTo = calendar.date(
+                byAdding: DateComponents(day: 1, second: -1), to: toDay)
+        }
+    }
+
+    private func applySize() {
+        filter.minSize = Self.bytes(fromMBText: minMB)
+        filter.maxSize = Self.bytes(fromMBText: maxMB)
+    }
+
+    private static func bytes(fromMBText text: String) -> Int64? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let mb = Double(trimmed), mb >= 0 else {
+            return nil
+        }
+        return Int64((mb * 1_000_000).rounded())
+    }
+
+    private func clearThisFilter() {
+        switch field {
+        case .name: filter.nameSubstring = ""
+        case .type: filter.types = []
+        case .time:
+            filter.createdFrom = nil
+            filter.createdTo = nil
+            timeMode = .any
+        case .size:
+            filter.minSize = nil
+            filter.maxSize = nil
+            minMB = ""
+            maxMB = ""
+        case .status: filter.statuses = []
+        case .location: filter.locations = []
+        }
     }
 }
