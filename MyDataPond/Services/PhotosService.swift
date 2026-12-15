@@ -206,7 +206,7 @@ enum PhotosService {
             // is the long-standing way to read it. Guarded: unknown
             // size records 0 rather than crashing.
             var size: Int64 = 0
-            if resource.responds(to: Selector(("fileSize"))),
+            if resource.responds(to: NSSelectorFromString("fileSize")),
                let value = resource.value(forKey: "fileSize") as? NSNumber {
                 size = value.int64Value
             }
