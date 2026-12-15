@@ -115,7 +115,8 @@ final class TransferJobTests: XCTestCase {
         rate.record(bytes: 10_000_000, seconds: 1) // 10 MB/s
         XCTAssertEqual(rate.bytesPerSecond ?? 0, 10_000_000, accuracy: 1)
         XCTAssertEqual(rate.etaSeconds(remainingBytes: 30_000_000) ?? 0, 3, accuracy: 0.01)
-        XCTAssertEqual(rate.etaText(remainingBytes: 30_000_000), "about 3 sec left")
+        XCTAssertEqual(rate.etaText(remainingBytes: 30_000_000), "almost done")
+        XCTAssertEqual(rate.etaText(remainingBytes: 450_000_000), "about 45 sec left")
 
         // A slow file pulls the rate down but does not crater it.
         rate.record(bytes: 1_000_000, seconds: 1) // 1 MB/s
