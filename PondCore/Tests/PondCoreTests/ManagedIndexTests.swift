@@ -1,0 +1,229 @@
+import XCTest
+@testable import PondCore
+
+final class ManagedIndexTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func location(
+        _ kind: PondManagedLocation.Kind = .managedFolder,
+        sourceID: String? = nil,
+        root: String = "MyDataPond",
+        path: String,
+        present: Bool = true
+    ) -> PondManagedLocation {
+        PondManagedLocation(
+            kind: kind, sourceID: sourceID, rootName: root,
+            relativePath: path, present: present)
+    }
+
+    private func entry(
+        id: String = UUID().uuidString,
+        name: String = "cat.jpg",
+        size: Int64 = 100,
+        modified: TimeInterval = 1_699_000_000,
+        type: String = "jpg",
+        sha256: String? = nil,
+        local: PondManagedLocation? = nil,
+        remote: PondManagedLocation? = nil
+    ) -> PondManagedEntry {
+        PondManagedEntry(
+            id: id, name: name, size: size,
+            modified: Date(timeIntervalSince1970: modified),
+            type: type, sha256: sha256,
+            local: local, remote: remote,
+            indexedAt: now, updatedAt: now)
+    }
+
+    // REQ-MI-3: status derivation, "Synced" for both sides present.
+    func testREQ_MI_3_statusDerivation() {
+        let here = location(path: "cat.jpg")
+        let gone = location(path: "cat.jpg", present: false)
+        XCTAssertEqual(entry(local: here, remote: here).status, .synced)
+        XCTAssertEqual(entry(local: here).status, .local)
+        XCTAssertEqual(entry(remote: here).status, .remote)
+        XCTAssertEqual(entry(local: gone, remote: gone).status, .missing)
+        XCTAssertEqual(entry(local: here, remote: gone).status, .local)
+        XCTAssertEqual(entry(local: gone, remote: here).status, .remote)
+        XCTAssertEqual(PondManagedStatus.synced.label, "Synced")
+    }
+
+    // REQ-MI-4: two-copy rule — push only Local, pull only Remote.
+    func testREQ_MI_4_twoCopyRule() {
+        let here = location(path: "cat.jpg")
+        XCTAssertTrue(entry(local: here).canPush)
+        XCTAssertFalse(entry(local: here).canPull)
+        XCTAssertTrue(entry(remote: here).canPull)
+        XCTAssertFalse(entry(remote: here).canPush)
+        XCTAssertFalse(entry(local: here, remote: here).canPush)
+        XCTAssertFalse(entry(local: here, remote: here).canPull)
+        let gone = location(path: "cat.jpg", present: false)
+        XCTAssertFalse(entry(local: gone).canPush)
+        XCTAssertFalse(entry(remote: gone).canPull)
+    }
+
+    // REQ-MI-1: index JSON round-trip carries the version.
+    func testREQ_MI_1_indexRoundTripWithVersion() throws {
+        let file = PondManagedIndexFile(
+            updatedAt: now,
+            entries: [entry(
+                id: "id-1", sha256: "abc",
+                local: location(path: "cat.jpg"),
+                remote: location(kind: .pickedFolder, sourceID: "s1", root: "Photos", path: "Photos/cat.jpg"))])
+        let data = try PondManagedIndex.encode(file)
+        let json = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(json.contains("\"version\" : 1"))
+        let decoded = PondManagedIndex.decode(data)
+        XCTAssertEqual(decoded?.version, 1)
+        XCTAssertEqual(decoded?.entries.count, 1)
+        XCTAssertEqual(decoded?.entries.first?.id, "id-1")
+        XCTAssertEqual(decoded?.entries.first?.sha256, "abc")
+        XCTAssertEqual(decoded?.entries.first?.remote?.sourceID, "s1")
+        XCTAssertEqual(decoded?.entries.first?.status, .synced)
+        // Unknown version / garbage rebuilds instead of crashing.
+        XCTAssertNil(PondManagedIndex.decode(Data("{\"version\":99}".utf8)))
+        XCTAssertNil(PondManagedIndex.decode(Data("not json".utf8)))
+    }
+
+    // REQ-MI-6: merge matches by id, then hash, then name+size+time.
+    func testREQ_MI_6_mergeMatching() {
+        let localCopy = entry(id: "same", local: location(path: "cat.jpg"))
+        let remoteCopy = entry(id: "same", remote: location(path: "cat.jpg"))
+        let byID = PondManagedIndex.merge(local: [localCopy], remote: [remoteCopy])
+        XCTAssertEqual(byID.count, 1)
+        XCTAssertEqual(byID.first?.status, .synced)
+
+        let hashedLocal = entry(id: "a", name: "x.bin", sha256: "ff", local: location(path: "x.bin"))
+        let hashedRemote = entry(id: "b", name: "renamed.bin", sha256: "ff", remote: location(path: "renamed.bin"))
+        let byHash = PondManagedIndex.merge(local: [hashedLocal], remote: [hashedRemote])
+        XCTAssertEqual(byHash.count, 1)
+        XCTAssertEqual(byHash.first?.status, .synced)
+
+        let plainLocal = entry(id: "a", local: location(path: "cat.jpg"))
+        let plainRemote = entry(id: "b", modified: 1_699_000_001, remote: location(path: "elsewhere/cat.jpg"))
+        let byName = PondManagedIndex.merge(local: [plainLocal], remote: [plainRemote])
+        XCTAssertEqual(byName.count, 1)
+        XCTAssertEqual(byName.first?.status, .synced)
+
+        // Different size: not the same file, stays two entries.
+        let other = entry(id: "c", size: 200, remote: location(path: "cat.jpg"))
+        XCTAssertEqual(PondManagedIndex.merge(local: [plainLocal], remote: [other]).count, 2)
+    }
+
+    // REQ-MI-6: reconcile marks vanished copies Missing, keeps
+    // disconnected-drive state, and drops removed sources.
+    func testREQ_MI_6_reconcile() {
+        let known = entry(id: "k", local: location(path: "cat.jpg"), remote: location(path: "cat.jpg"))
+        let vanished = PondManagedIndex.reconcile(
+            entries: [known], scannedLocal: [], scannedRemote: [],
+            remoteScanned: true, activeSourceIDs: [], now: now)
+        XCTAssertEqual(vanished.count, 1)
+        XCTAssertEqual(vanished.first?.status, .missing)
+
+        // Drive not connected: remote state is preserved.
+        let offline = PondManagedIndex.reconcile(
+            entries: [known], scannedLocal: [], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: [], now: now)
+        XCTAssertEqual(offline.first?.status, .remote)
+
+        // Removed picked source: its location is dropped; an entry
+        // with nothing left disappears (stop managing, files untouched).
+        let picked = entry(
+            id: "p",
+            local: location(kind: .pickedFolder, sourceID: "gone", root: "Docs", path: "a.txt"))
+        let dropped = PondManagedIndex.reconcile(
+            entries: [picked], scannedLocal: [], scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: [], now: now)
+        XCTAssertEqual(dropped.count, 0)
+    }
+
+    // REQ-MI-6: a scanned copy on the other side attaches to the
+    // existing entry (becomes Synced); a new file becomes an entry.
+    func testREQ_MI_6_reconcileAttachesAndAdds() {
+        let known = entry(id: "k", local: location(path: "cat.jpg"))
+        let remoteScan = PondScannedFile(
+            side: .remote, location: location(path: "cat.jpg"),
+            name: "cat.jpg", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "jpg")
+        let newScan = PondScannedFile(
+            side: .remote, location: location(path: "dog.jpg"),
+            name: "dog.jpg", size: 50,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "jpg")
+        let localScan = PondScannedFile(
+            side: .local, location: location(path: "cat.jpg"),
+            name: "cat.jpg", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000), type: "jpg")
+        let result = PondManagedIndex.reconcile(
+            entries: [known],
+            scannedLocal: [localScan],
+            scannedRemote: [remoteScan, newScan],
+            remoteScanned: true, activeSourceIDs: [], now: now)
+        XCTAssertEqual(result.count, 2)
+        XCTAssertEqual(result.first(where: { $0.id == "k" })?.status, .synced)
+        XCTAssertEqual(result.first(where: { $0.name == "dog.jpg" })?.status, .remote)
+    }
+
+    // REQ-MI-3: keyword filter + top-100 + Load More paging.
+    func testREQ_MI_3_filterAndPaging() {
+        var entries = (0..<250).map {
+            entry(id: "id-\($0)", name: "photo-\($0).jpg", local: location(path: "photo-\($0).jpg"))
+        }
+        entries.append(entry(id: "doc", name: "Résumé.pdf", type: "pdf", local: location(path: "Résumé.pdf")))
+        XCTAssertEqual(PondManagedIndex.filter(entries, query: "resume").map(\.id), ["doc"])
+        XCTAssertEqual(PondManagedIndex.filter(entries, query: "PHOTO-7").count, 11) // 7, 70...79
+        XCTAssertEqual(PondManagedIndex.filter(entries, query: "  ").count, 251)
+
+        let sorted = PondManagedIndex.sorted(entries, by: .name, ascending: true)
+        let first = PondManagedIndex.page(sorted, limit: PondManagedIndex.pageSize)
+        XCTAssertEqual(first.visible.count, 100)
+        XCTAssertEqual(first.total, 251)
+        XCTAssertTrue(first.hasMore)
+        let secondLimit = PondManagedIndex.nextLimit(current: 100, total: 251)
+        XCTAssertEqual(secondLimit, 200)
+        let thirdLimit = PondManagedIndex.nextLimit(current: secondLimit, total: 251)
+        XCTAssertEqual(thirdLimit, 251)
+        let last = PondManagedIndex.page(sorted, limit: thirdLimit)
+        XCTAssertEqual(last.visible.count, 251)
+        XCTAssertFalse(last.hasMore)
+    }
+
+    // REQ-MI-3: every sort key, both directions.
+    func testREQ_MI_3_sortKeys() {
+        let here = location(path: "x")
+        let a = entry(id: "a", name: "b.txt", size: 30, modified: 300, type: "txt", local: here)
+        let b = entry(id: "b", name: "a.jpg", size: 10, modified: 100, type: "jpg", remote: here)
+        let c = entry(id: "c", name: "c.pdf", size: 20, modified: 200, type: "pdf", local: here, remote: here)
+        let all = [a, b, c]
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .name, ascending: true).map(\.id), ["b", "a", "c"])
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .name, ascending: false).map(\.id), ["c", "a", "b"])
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .time, ascending: true).map(\.id), ["b", "c", "a"])
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .time, ascending: false).map(\.id), ["a", "c", "b"])
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .type, ascending: true).map(\.id), ["b", "c", "a"])
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .size, ascending: true).map(\.id), ["b", "c", "a"])
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .size, ascending: false).map(\.id), ["a", "c", "b"])
+        // Status rank: Synced, Local, Remote.
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .status, ascending: true).map(\.id), ["c", "a", "b"])
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .status, ascending: false).map(\.id), ["b", "a", "c"])
+        // Location text: "Drive ..." sorts before "iPhone ...".
+        XCTAssertEqual(PondManagedIndex.sorted(all, by: .location, ascending: true).first?.id, "b")
+    }
+
+    // REQ-MI-8: batch Push/Pull act only on eligible selections.
+    func testREQ_MI_8_selectionEligibility() {
+        let here = location(path: "x")
+        let gone = location(path: "x", present: false)
+        let localOnly = entry(id: "l", local: here)
+        let remoteOnly = entry(id: "r", remote: here)
+        let synced = entry(id: "s", local: here, remote: here)
+        let missing = entry(id: "m", local: gone)
+        let all = [localOnly, remoteOnly, synced, missing]
+        let selected: Set<String> = ["l", "r", "s", "m"]
+        XCTAssertEqual(
+            PondManagedIndex.pushEligible(all, selectedIDs: selected).map(\.id), ["l"])
+        XCTAssertEqual(
+            PondManagedIndex.pullEligible(all, selectedIDs: selected).map(\.id), ["r"])
+        XCTAssertEqual(
+            PondManagedIndex.pushEligible(all, selectedIDs: []).count, 0)
+        XCTAssertEqual(
+            PondManagedIndex.pullEligible(all, selectedIDs: ["l", "s"]).count, 0)
+    }
+}

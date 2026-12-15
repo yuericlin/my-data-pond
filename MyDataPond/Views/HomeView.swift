@@ -13,6 +13,22 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Managed Files") {
+                    NavigationLink {
+                        ManagedFilesView()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Managed Files")
+                                Text("All indexed files — Local, Remote, or Synced. Search, select, Push and Pull.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "list.bullet.rectangle")
+                        }
+                    }
+                }
                 Section("USB Drive") {
                     driveSection
                 }

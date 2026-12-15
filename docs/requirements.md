@@ -127,3 +127,61 @@ authorization answer and the library is read through PhotoKit.
 - **REQ-UI-2** No hard-coded font sizes: semantic text styles /
   `@ScaledMetric` only, so Dynamic Type works.
 - **REQ-UI-3** Universal app: iPhone portrait, iPad all orientations.
+
+## REQ-MI — Managed files index
+
+- **REQ-MI-1** Index files: a versioned index (`"version": 1`) is
+  stored locally in Application Support and, on a managed drive, at
+  `.my-data-pond/index.json`. Both hold the same entry set after
+  reconciliation. An unreadable or unknown-version index is rebuilt
+  from a scan instead of crashing. (Round-trip unit-tested.)
+- **REQ-MI-2** Managed set and metadata: managed files are the
+  contents of the managed folders (iPhone `MyDataPond/` and the
+  drive's `MyDataPond/`) plus user-picked remembered local/remote
+  files and folders. Each entry stores identity (stable ID), name,
+  size, created/modified times, type, SHA-256 when computed (lazily,
+  when push/pull makes a copy — scanning does not hash), local
+  and/or remote location, and indexed/updated timestamps. Existing
+  files are indexed in place: an original is never copied into its
+  own side's managed folder.
+- **REQ-MI-3** Main view: Managed Files (top of Home) lists every
+  managed file with name, time, type, size, sync-status pill
+  (**Local / Remote / Synced / Missing** — both sides present reads
+  "Synced"), and location. A keyword textbox filters by name and
+  location; the top 100 filtered files show by default with a
+  **Load More** button adding 100 at a time ("Showing X of Y"),
+  resetting to 100 when search or sort changes. Sorting is a
+  horizontal slide/tap bar (Name · Time · Type · Size · Status ·
+  Location); tapping the active field flips direction.
+  (Filter/sort/paging unit-tested.)
+- **REQ-MI-4** Push/Pull, two copies max: one file has at most one
+  local and one remote copy. **Push** (Local → drive) and **Pull**
+  (Remote → iPhone) are offered only when the other copy does not
+  exist; Synced and Missing files can do neither. The new copy
+  lands only in the other side's managed folder (`MyDataPond/<name>`,
+  unique-named on collision); the original stays in place. After a
+  transfer the status is Synced and both indexes are updated.
+  (Eligibility unit-tested.)
+- **REQ-MI-5** Settings: a gear page configures local and remote
+  folders and individual files (add via document picker, remove =
+  stop managing, files are not deleted). The built-in MyDataPond
+  folders are always managed and shown as such. Only the currently
+  connected drive and local locations are shown — never
+  disconnected drives.
+- **REQ-MI-6** Reconcile: on connect/refresh the managed set is
+  scanned (skipping `.my-data-pond` and hidden files), local and
+  remote indexes are merged (match by ID, then SHA-256, then
+  name + size + modified time), scanned copies attach to existing
+  entries, and indexed copies that vanished are marked Missing
+  rather than silently dropped. With no managed drive connected,
+  remote state keeps its last known value. Both indexes are
+  written back. (Merge/reconcile unit-tested.)
+- **REQ-MI-7** Preview: a present copy can be previewed with Quick
+  Look from the row's context menu.
+- **REQ-MI-8** Multi-selection: rows toggle a checkmark, with a
+  selection count and Clear. **Select All selects every currently
+  filtered file, not just the visible 100.** Batch Push/Pull act on
+  the whole selection, show the eligible count ("Push 12"), skip
+  ineligible selections (Synced/Remote/Missing for Push;
+  Synced/Local/Missing for Pull), and report a summary including
+  skipped and failed files. (Eligibility filtering unit-tested.)

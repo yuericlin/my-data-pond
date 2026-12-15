@@ -37,6 +37,12 @@ NTFS drives do not mount on iPhone.
 - Share files through the system share sheet
 - Managed drives: a hidden `.my-data-pond` folder marks a drive as
   managed by My Data Pond (asked once per drive, never re-asked)
+- Managed Files: a versioned index (on the iPhone and in the drive's
+  `.my-data-pond/index.json`) of the MyDataPond folders plus folders
+  and files you pick, showing Local / Remote / Synced / Missing
+  status with keyword search, sorting, Load More paging, and
+  multi-select Push/Pull — one local and one remote copy at most,
+  originals always stay in place
 - Graceful handling when the drive is unplugged
 
 ## Build from source
