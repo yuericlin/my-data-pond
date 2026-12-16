@@ -437,7 +437,8 @@ struct ManagedFilesView: View {
                 }
                 .font(.subheadline)
             }
-            HStack(spacing: 12) {
+            // One pill split Copy | Move, one pill Bring Back.
+            HStack(spacing: 0) {
                 Button {
                     let orderIDs = listOrderIDs
                     Task {
@@ -448,9 +449,14 @@ struct ManagedFilesView: View {
                     actionLabel(
                         from: "iphone", to: "externaldrive",
                         title: "Copy", count: copyCount)
+                        .background(
+                            Color.accentColor,
+                            in: Capsule())
+                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(copyCount == 0 || store.isBusy || !store.isDriveManaged)
+                .opacity(copyCount == 0 || store.isBusy || !store.isDriveManaged ? 0.4 : 1)
                 .accessibilityLabel("Copy to Drive \(copyCount)")
 
                 Button(role: .destructive) {
@@ -461,10 +467,14 @@ struct ManagedFilesView: View {
                         from: "iphone", to: "externaldrive",
                         title: "Move", count: moveCount)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
+                .opacity(moveCount == 0 || store.isBusy || !store.isDriveManaged ? 0.4 : 1)
                 .accessibilityLabel("Move to Drive \(moveCount)")
             }
+            .padding(4)
+            .background(Color.secondary.opacity(0.15), in: Capsule())
+
             Button {
                 let orderIDs = listOrderIDs
                 Task {
@@ -476,8 +486,11 @@ struct ManagedFilesView: View {
                     from: "externaldrive", to: "iphone",
                     title: "Bring Back", count: bringBackCount)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
+            .padding(4)
+            .background(Color.secondary.opacity(0.15), in: Capsule())
             .disabled(bringBackCount == 0 || store.isBusy || !store.isDriveConnected)
+            .opacity(bringBackCount == 0 || store.isBusy || !store.isDriveConnected ? 0.4 : 1)
             .accessibilityLabel("Bring Back from Drive \(bringBackCount)")
         }
         .padding(.horizontal)
