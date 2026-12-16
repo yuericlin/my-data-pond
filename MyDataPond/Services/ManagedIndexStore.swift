@@ -1814,7 +1814,7 @@ extension ManagedIndexStore {
     ) -> [PondScannedFile] {
         let keys: [URLResourceKey] = [
             .isDirectoryKey, .fileSizeKey,
-            .creationDateKey, .contentModificationDateKey,
+            .creationDateKey, .contentModificationDateKey, .contentAccessDateKey,
         ]
         guard let enumerator = FileManager.default.enumerator(
             at: root,
@@ -1867,7 +1867,7 @@ extension ManagedIndexStore {
         }
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         let values = try? root.resourceValues(forKeys: [
-            .fileSizeKey, .creationDateKey, .contentModificationDateKey,
+            .fileSizeKey, .creationDateKey, .contentModificationDateKey, .contentAccessDateKey, .contentAccessDateKey,
         ])
         return [scannedFile(
             url: root, values: values, side: .local,
@@ -1892,7 +1892,7 @@ extension ManagedIndexStore {
         }
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         let values = try? root.resourceValues(forKeys: [
-            .fileSizeKey, .creationDateKey, .contentModificationDateKey,
+            .fileSizeKey, .creationDateKey, .contentModificationDateKey, .contentAccessDateKey, .contentAccessDateKey,
         ])
         return [scannedFile(
             url: root, values: values, side: .remote,
@@ -1914,6 +1914,7 @@ extension ManagedIndexStore {
             size: Int64(values?.fileSize ?? 0),
             created: values?.creationDate,
             modified: values?.contentModificationDate ?? Date(timeIntervalSince1970: 0),
+            accessed: values?.contentAccessDate,
             type: url.pathExtension.lowercased())
     }
 

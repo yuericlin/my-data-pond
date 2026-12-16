@@ -112,6 +112,9 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     public var size: Int64
     public var created: Date?
     public var modified: Date
+    /// Last accessed, when the filesystem reports it
+    /// (Photos has no access date).
+    public var accessed: Date?
     /// Lowercased file extension, or a UTI string when the app knows
     /// one. Empty when the file has no extension.
     public var type: String
@@ -127,6 +130,7 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         size: Int64,
         created: Date? = nil,
         modified: Date,
+        accessed: Date? = nil,
         type: String,
         sha256: String? = nil,
         local: PondManagedLocation? = nil,
@@ -139,6 +143,7 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         self.size = size
         self.created = created
         self.modified = modified
+        self.accessed = accessed
         self.type = type
         self.sha256 = sha256
         self.local = local
@@ -233,6 +238,7 @@ public struct PondScannedFile: Equatable, Sendable {
     public var size: Int64
     public var created: Date?
     public var modified: Date
+    public var accessed: Date?
     public var type: String
     public var sha256: String?
 
@@ -243,6 +249,7 @@ public struct PondScannedFile: Equatable, Sendable {
         size: Int64,
         created: Date? = nil,
         modified: Date,
+        accessed: Date? = nil,
         type: String,
         sha256: String? = nil
     ) {
@@ -252,6 +259,7 @@ public struct PondScannedFile: Equatable, Sendable {
         self.size = size
         self.created = created
         self.modified = modified
+        self.accessed = accessed
         self.type = type
         self.sha256 = sha256
     }
@@ -741,6 +749,9 @@ public enum PondManagedIndex {
             entry.setLocation(location, on: scanned.side)
             entry.size = scanned.size
             entry.modified = scanned.modified
+            if let accessed = scanned.accessed {
+                entry.accessed = accessed
+            }
             entry.type = scanned.type
             if entry.created == nil { entry.created = scanned.created }
             if let hash = scanned.sha256 { entry.sha256 = hash }
@@ -752,6 +763,7 @@ public enum PondManagedIndex {
                 size: scanned.size,
                 created: scanned.created,
                 modified: scanned.modified,
+                accessed: scanned.accessed,
                 type: scanned.type,
                 sha256: scanned.sha256,
                 indexedAt: now,
@@ -825,7 +837,7 @@ public enum PondManagedIndex {
             case .name:
                 primary = PondSort.compareNames(a.name, b.name)
             case .time:
-                primary = PondSort.compare(a.modified, b.modified)
+                primary = PondSort.compare(a.created ?? a.modified, b.created ?? b.modified)
             case .type:
                 primary = PondSort.compareNames(a.typeLabel, b.typeLabel)
             case .size:
