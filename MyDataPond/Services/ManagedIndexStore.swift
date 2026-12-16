@@ -333,7 +333,13 @@ final class ManagedIndexStore: ObservableObject {
     }
 
     func refreshPhotosAuthorization() {
-        photosAuthorization = PhotosService.readWriteStatus()
+        // Guard: called from Settings onAppear; assigning an
+        // unchanged @Published during a view update warns
+        // "Publishing changes from within view updates".
+        let status = PhotosService.readWriteStatus()
+        if status != photosAuthorization {
+            photosAuthorization = status
+        }
     }
 
     /// Banner action when the toggle is on but access was never
