@@ -445,38 +445,67 @@ struct ManagedFilesView: View {
                             selectedIDs: selectedIDs, orderedIDs: orderIDs)
                     }
                 } label: {
-                    Label("Copy to Drive \(copyCount)", systemImage: "arrow.up.doc")
-                        .frame(maxWidth: .infinity)
+                    actionLabel(
+                        from: "iphone", to: "externaldrive",
+                        title: "Copy", count: copyCount)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(copyCount == 0 || store.isBusy || !store.isDriveManaged)
+                .accessibilityLabel("Copy to Drive \(copyCount)")
 
-                Button {
-                    let orderIDs = listOrderIDs
-                    Task {
-                        await store.bringBack(
-                            selectedIDs: selectedIDs, orderedIDs: orderIDs)
-                    }
+                Button(role: .destructive) {
+                    pendingMoveIDs = selectedIDs
+                    pendingMoveOrderIDs = listOrderIDs
                 } label: {
-                    Label("Bring Back \(bringBackCount)", systemImage: "arrow.down.doc")
-                        .frame(maxWidth: .infinity)
+                    actionLabel(
+                        from: "iphone", to: "externaldrive",
+                        title: "Move", count: moveCount)
                 }
                 .buttonStyle(.bordered)
-                .disabled(bringBackCount == 0 || store.isBusy || !store.isDriveConnected)
+                .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
+                .accessibilityLabel("Move to Drive \(moveCount)")
             }
-            Button(role: .destructive) {
-                pendingMoveIDs = selectedIDs
-                pendingMoveOrderIDs = listOrderIDs
+            Button {
+                let orderIDs = listOrderIDs
+                Task {
+                    await store.bringBack(
+                        selectedIDs: selectedIDs, orderedIDs: orderIDs)
+                }
             } label: {
-                Label("Move to Drive \(moveCount)", systemImage: "arrow.up.doc.fill")
-                    .frame(maxWidth: .infinity)
+                actionLabel(
+                    from: "externaldrive", to: "iphone",
+                    title: "Bring Back", count: bringBackCount)
             }
             .buttonStyle(.bordered)
-            .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
+            .disabled(bringBackCount == 0 || store.isBusy || !store.isDriveConnected)
+            .accessibilityLabel("Bring Back from Drive \(bringBackCount)")
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(Color.secondary.opacity(0.08))
+    }
+
+    /// Direction icons instead of wording: source device, arrow,
+    /// destination device, action name; eligible count below.
+    private func actionLabel(
+        from source: String, to destination: String,
+        title: String, count: Int
+    ) -> some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: source)
+                Image(systemName: "arrow.right")
+                    .font(.caption)
+                Image(systemName: destination)
+                Text(title)
+                    .fontWeight(.semibold)
+            }
+            Text("\(count)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
     }
 
     // MARK: - List
