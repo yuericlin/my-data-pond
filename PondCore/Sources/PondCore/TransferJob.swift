@@ -17,7 +17,7 @@ public enum PondTransferAction: String, Codable, Equatable, Sendable {
         switch self {
         case .copyToDrive: return "Copy to Drive"
         case .moveToDrive: return "Move to Drive"
-        case .bringBack: return "Bring Back from Drive"
+        case .bringBack: return "Retrieve from Drive"
         }
     }
 

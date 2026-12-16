@@ -654,14 +654,14 @@ struct ManagedFilesView: View {
                 } label: {
                     actionLabel(
                         from: "iphone", to: "externaldrive",
-                        title: "Bring Back", arrow: "arrow.left")
+                        title: "Retrieve", arrow: "arrow.left")
                 }
                 .buttonStyle(.plain)
                 .padding(4)
                 .background(Color.secondary.opacity(0.15), in: Capsule())
                 .disabled(bringBackCount == 0 || store.isBusy || !store.isDriveConnected)
                 .opacity(bringBackCount == 0 || store.isBusy || !store.isDriveConnected ? 0.4 : 1)
-                .accessibilityLabel("Bring Back from Drive \(bringBackCount)")
+                .accessibilityLabel("Retrieve from Drive \(bringBackCount)")
 
                 Button(role: .destructive) {
                     pendingDeleteIDs = selectedIDs
@@ -929,7 +929,7 @@ struct ManagedFilesView: View {
                         selectedIDs: [entry.id], orderedIDs: orderIDs)
                 }
             } label: {
-                Label("Bring Back from Drive", systemImage: "arrow.down.doc")
+                Label("Retrieve from Drive", systemImage: "arrow.down.doc")
             }
             .disabled(!store.isDriveConnected || store.isBusy)
         }
