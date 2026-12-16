@@ -38,6 +38,7 @@ struct ManagedFilesView: View {
     /// Drive connect flow, moved from the old Home view
     /// (REQ-UI-1): folder picker sheet + connect error alert.
     @State private var connectErrorMessage: String?
+    @ScaledMetric(relativeTo: .footnote) private var countDotSize: CGFloat = 8
 
     private enum ActiveSheet: Identifiable {
         case filter(PondManagedSortField)
@@ -94,6 +95,7 @@ struct ManagedFilesView: View {
             searchField
             capacityLine
             sortBar
+            countLine
             if !selectedIDs.isEmpty {
                 selectionBar
             }
@@ -335,6 +337,39 @@ struct ManagedFilesView: View {
             .accessibilityLabel(
                 "\(info.name) storage: \(PondFormat.byteSize(segments.usedBytes)) used of \(PondFormat.byteSize(segments.totalBytes)), \(PondFormat.byteSize(segments.freeBytes)) free.")
         }
+    }
+
+
+    /// Total + showing + status breakdown counts, always
+    /// visible (not only during selection).
+    private var countLine: some View {
+        let counts = Dictionary(
+            grouping: store.entries, by: \.status
+        ).mapValues(\.count)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("\(store.entries.count) files · Showing \(page.visible.count) of \(page.total)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            HStack(spacing: 12) {
+                ForEach(PondManagedStatus.allCases, id: \.self) { status in
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(pillColor(status))
+                            .frame(
+                                width: countDotSize,
+                                height: countDotSize)
+                        Text("\(status.label) \(counts[status] ?? 0)")
+                            .monospacedDigit()
+                    }
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
     }
 
     // MARK: - Transfer progress / resume (REQ-MI-13)
