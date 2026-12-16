@@ -200,6 +200,22 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(attached.count, 1)
         XCTAssertEqual(attached.first?.status, .synced)
         XCTAssertTrue(none.isEmpty)
+
+        // Live Photo paired MOV groups into the Synced photo.
+        let photo = entry(
+            id: "p", name: "IMG_4402.HEIC", size: 1700,
+            local: location(path: "IMG_4402.HEIC"),
+            remote: location(path: "IMG_4402.HEIC"))
+        let video = entry(
+            id: "v", name: "IMG_4402.MOV", size: 3100,
+            remote: location(path: "IMG_4402.MOV"))
+        let (grouped, noOrphans) =
+            PondManagedIndex.mergeDuplicateRemoteCopies([photo, video])
+        XCTAssertEqual(grouped.count, 1)
+        XCTAssertEqual(grouped.first?.pairedRemote?.relativePath,
+                       "IMG_4402.MOV")
+        XCTAssertEqual(grouped.first?.displaySize, 4800)
+        XCTAssertTrue(noOrphans.isEmpty)
     }
 
     // REQ-MI-1: split indexes — local index stores only local

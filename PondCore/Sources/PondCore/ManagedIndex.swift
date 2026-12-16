@@ -121,6 +121,10 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     public var sha256: String?
     public var local: PondManagedLocation?
     public var remote: PondManagedLocation?
+    /// Live Photo paired video on the drive, grouped into
+    /// this entry instead of its own Remote entry.
+    public var pairedRemote: PondManagedLocation?
+    public var pairedSize: Int64?
     public var indexedAt: Date
     public var updatedAt: Date
 
@@ -135,6 +139,8 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         sha256: String? = nil,
         local: PondManagedLocation? = nil,
         remote: PondManagedLocation? = nil,
+        pairedRemote: PondManagedLocation? = nil,
+        pairedSize: Int64? = nil,
         indexedAt: Date,
         updatedAt: Date
     ) {
@@ -148,6 +154,8 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         self.sha256 = sha256
         self.local = local
         self.remote = remote
+        self.pairedRemote = pairedRemote
+        self.pairedSize = pairedSize
         self.indexedAt = indexedAt
         self.updatedAt = updatedAt
     }
@@ -177,7 +185,16 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     public var canBringBack: Bool { status == .remote }
 
     /// Display type, e.g. "JPG"; "File" when there is no extension.
+    /// Size including grouped paired video.
+    public var displaySize: Int64 {
+        size + max(pairedSize ?? 0, 0)
+    }
+
     public var typeLabel: String {
+        if pairedRemote != nil {
+            let base = type.isEmpty ? "File" : type.uppercased()
+            return "\(base) + MOV"
+        }
         if type.isEmpty { return "File" }
         if type.contains(".") { return type } // UTI string
         return type.uppercased()
@@ -499,6 +516,8 @@ public enum PondManagedIndex {
             guard entry.local != nil else { return nil }
             var copy = entry
             copy.remote = nil
+            copy.pairedRemote = nil
+            copy.pairedSize = nil
             return copy
         }
     }
@@ -718,7 +737,7 @@ public enum PondManagedIndex {
         _ entries: [PondManagedEntry]
     ) -> Int64 {
         entries.reduce(0) { sum, entry in
-            entry.remotePresent ? sum + max(entry.size, 0) : sum
+            entry.remotePresent ? sum + max(entry.size, 0) + max(entry.pairedSize ?? 0, 0) : sum
         }
     }
 
@@ -827,6 +846,25 @@ public enum PondManagedIndex {
             }
         }
         result.removeAll { removedIDs.contains($0.id) }
+        // Group Live Photo paired videos: Remote .MOV whose
+        // base name matches a Synced photo entry joins that
+        // entry, so Remote only counts truly missing files.
+        var pairedRemoved: Set<String> = []
+        for video in result where video.status == .remote
+            && video.name.lowercased().hasSuffix(".mov") {
+            let base = (video.name as NSString)
+                .deletingPathExtension.lowercased()
+            guard let index = result.firstIndex(where: { entry in
+                entry.id != video.id && entry.localPresent
+                    && (entry.name as NSString)
+                        .deletingPathExtension.lowercased() == base
+                    && !entry.name.lowercased().hasSuffix(".mov")
+            }) else { continue }
+            result[index].pairedRemote = video.remote
+            result[index].pairedSize = video.size
+            pairedRemoved.insert(video.id)
+        }
+        result.removeAll { pairedRemoved.contains($0.id) }
         return (result, orphans)
     }
 

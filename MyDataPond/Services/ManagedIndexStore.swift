@@ -1574,6 +1574,11 @@ final class ManagedIndexStore: ObservableObject {
         }
 
         for target in targets {
+            if !iPhoneOnly, let paired = target.pairedRemote,
+               let resolved = resolve(location: paired, side: .remote) {
+                try? FileManager.default.removeItem(at: resolved.url)
+                resolved.accessing?.stopAccessingSecurityScopedResource()
+            }
             guard let index = working.firstIndex(
                 where: { $0.id == target.id }) else { continue }
             for side in iPhoneOnly
