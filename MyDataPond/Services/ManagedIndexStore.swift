@@ -1830,7 +1830,12 @@ extension ManagedIndexStore {
             disabledSourceIDs: input.disabledSourceIDs,
             photosManaged: input.photosManaged,
             photosScanned: input.photosScanned,
-            now: input.now)
+            now: input.now,
+            onProgress: input.onProgress.map { report in
+                { done, total in
+                    report("Updating index… \(done) of \(total)")
+                }
+            })
         // Merge duplicate drive copies and delete the extra
         // physical files from the drive managed folder.
         let (entries, orphanPaths) =

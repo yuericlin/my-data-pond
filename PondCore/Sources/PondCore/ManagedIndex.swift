@@ -458,33 +458,28 @@ public enum PondManagedIndex {
     public static func dedupeSameSlot(
         _ entries: [PondManagedEntry]
     ) -> [PondManagedEntry] {
+        // Dictionary by slot key: O(n) instead of O(n^2),
+        // which matters at 10k+ entries.
         var result: [PondManagedEntry] = []
+        var indexBySlot: [String: Int] = [:]
         for candidate in entries {
-            if let index = result.firstIndex(where: {
-                sharesSlot($0, candidate)
-            }) {
+            let keys = [
+                candidate.local.map { "local|\($0.slotKey)" },
+                candidate.remote.map { "remote|\($0.slotKey)" },
+            ].compactMap { $0 }
+            if let index = keys.compactMap({ indexBySlot[$0] }).first {
                 result[index] = combined(result[index], candidate)
-            } else {
-                result.append(candidate)
-            }
-        }
-        // Combining can make an entry share a slot with an
-        // earlier one it did not share before; repeat until
-        // stable (each pass strictly shrinks or stops).
-        var previousCount = entries.count + 1
-        while result.count < previousCount {
-            previousCount = result.count
-            var next: [PondManagedEntry] = []
-            for candidate in result {
-                if let index = next.firstIndex(where: {
-                    sharesSlot($0, candidate)
-                }) {
-                    next[index] = combined(next[index], candidate)
-                } else {
-                    next.append(candidate)
+                for key in [
+                    result[index].local.map { "local|\($0.slotKey)" },
+                    result[index].remote.map { "remote|\($0.slotKey)" },
+                ].compactMap({ $0 }) {
+                    indexBySlot[key] = index
                 }
+            } else {
+                let index = result.count
+                result.append(candidate)
+                for key in keys { indexBySlot[key] = index }
             }
-            result = next
         }
         return result
     }
@@ -546,10 +541,40 @@ public enum PondManagedIndex {
         remote: [PondManagedEntry]
     ) -> [PondManagedEntry] {
         var result = dedupeSameSlot(local)
+        var indexBySlot: [String: Int] = [:]
+        var indexByNameSize: [String: Int] = [:]
+        var indexByID: [String: Int] = [:]
+        var indexByHash: [String: Int] = [:]
+        for (index, entry) in result.enumerated() {
+            if let local = entry.local {
+                indexBySlot["local|\(local.slotKey)"] = index
+            }
+            if let remote = entry.remote {
+                indexBySlot["remote|\(remote.slotKey)"] = index
+            }
+            indexByNameSize[
+                "\(entry.name.lowercased())|\(entry.size)"] = index
+            indexByID[entry.id] = index
+            if let hash = entry.sha256 {
+                indexByHash[hash] = index
+            }
+        }
         for candidate in dedupeSameSlot(remote) {
-            if let index = result.firstIndex(where: {
-                sharesSlot($0, candidate) || isSameFile($0, candidate)
-            }) {
+            let slotKeys = [
+                candidate.local.map { "local|\($0.slotKey)" },
+                candidate.remote.map { "remote|\($0.slotKey)" },
+            ].compactMap { $0 }
+            let slotIndex = slotKeys
+                .compactMap { indexBySlot[$0] }.first
+            let nameIndex = indexByNameSize[
+                "\(candidate.name.lowercased())|\(candidate.size)"]
+            let index = indexByID[candidate.id]
+                ?? candidate.sha256.flatMap { indexByHash[$0] }
+                ?? slotIndex
+                ?? nameIndex.flatMap {
+                    isSameFile(result[$0], candidate) ? $0 : nil
+                }
+            if let index {
                 result[index] = combined(result[index], candidate)
             } else {
                 result.append(candidate)
@@ -625,7 +650,8 @@ public enum PondManagedIndex {
         disabledSourceIDs: Set<String> = [],
         photosManaged: Bool = true,
         photosScanned: Bool = true,
-        now: Date
+        now: Date,
+        onProgress: ((Int, Int) -> Void)? = nil
     ) -> [PondManagedEntry] {
         var result = entries.compactMap { entry -> PondManagedEntry? in
             var entry = entry
@@ -646,10 +672,33 @@ public enum PondManagedIndex {
 
         result = dedupeSameSlot(result)
         var foundSlots: [PondManagedSide: Set<String>] = [.local: [], .remote: []]
-        for scanned in scannedLocal + scannedRemote {
-            foundSlots[scanned.side, default: []].insert(scanned.location.slotKey)
-            apply(scanned, to: &result, now: now)
+        // Slot and name+size dictionaries keep matching O(n)
+        // at 10k+ entries instead of scanning the list per file.
+        var indexBySlot: [String: Int] = [:]
+        var indexByNameSize: [String: [Int]] = [:]
+        for (index, entry) in result.enumerated() {
+            if let local = entry.local {
+                indexBySlot["local|\(local.slotKey)"] = index
+            }
+            if let remote = entry.remote {
+                indexBySlot["remote|\(remote.slotKey)"] = index
+            }
+            indexByNameSize[
+                "\(entry.name.lowercased())|\(entry.size)",
+                default: []].append(index)
         }
+        let allScanned = scannedLocal + scannedRemote
+        for (offset, scanned) in allScanned.enumerated() {
+            if offset % 500 == 0 {
+                onProgress?(offset, allScanned.count)
+            }
+            foundSlots[scanned.side, default: []].insert(scanned.location.slotKey)
+            apply(
+                scanned, to: &result, now: now,
+                indexBySlot: &indexBySlot,
+                indexByNameSize: &indexByNameSize)
+        }
+        onProgress?(allScanned.count, allScanned.count)
 
         // Mark indexed copies that the scan did not find.
         for index in result.indices {
@@ -741,16 +790,21 @@ public enum PondManagedIndex {
     private static func apply(
         _ scanned: PondScannedFile,
         to result: inout [PondManagedEntry],
-        now: Date
+        now: Date,
+        indexBySlot: inout [String: Int],
+        indexByNameSize: inout [String: [Int]]
     ) {
         // 1. Exact slot match: same side, same location.
-        var matchIndex = result.firstIndex {
-            $0.location(on: scanned.side)?.slotKey == scanned.location.slotKey
-        }
+        var matchIndex = indexBySlot[
+            "\(scanned.side)|\(scanned.location.slotKey)"]
         // 2. Same file with no copy on this side yet.
         if matchIndex == nil {
-            matchIndex = result.firstIndex { entry in
-                guard entry.location(on: scanned.side) == nil else { return false }
+            let candidates = indexByNameSize[
+                "\(scanned.name.lowercased())|\(scanned.size)"] ?? []
+            matchIndex = candidates.first { index in
+                let entry = result[index]
+                guard entry.location(on: scanned.side) == nil
+                else { return false }
                 return isSameFile(
                     id: entry.id, name: entry.name, size: entry.size,
                     modified: entry.modified, sha256: entry.sha256,
@@ -773,6 +827,9 @@ public enum PondManagedIndex {
             if let hash = scanned.sha256 { entry.sha256 = hash }
             entry.updatedAt = now
             result[matchIndex] = entry
+            indexBySlot[
+                "\(scanned.side)|\(scanned.location.slotKey)"]
+                = matchIndex
         } else {
             var entry = PondManagedEntry(
                 name: scanned.name,
@@ -787,6 +844,12 @@ public enum PondManagedIndex {
             var location = scanned.location
             location.present = true
             entry.setLocation(location, on: scanned.side)
+            indexBySlot[
+                "\(scanned.side)|\(scanned.location.slotKey)"]
+                = result.count
+            indexByNameSize[
+                "\(entry.name.lowercased())|\(entry.size)",
+                default: []].append(result.count)
             result.append(entry)
         }
     }
