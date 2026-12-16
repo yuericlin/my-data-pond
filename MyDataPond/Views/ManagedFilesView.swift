@@ -111,7 +111,12 @@ struct ManagedFilesView: View {
                         Task { await store.findDuplicates() }
                     }
                 } label: {
-                    Image(systemName: "doc.on.doc")
+                    ZStack {
+                        Image(systemName: "doc.on.doc")
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption2)
+                            .offset(x: 6, y: 6)
+                    }
                         .padding(10)
                         .background(
                             duplicatesMode
@@ -124,6 +129,7 @@ struct ManagedFilesView: View {
                 .accessibilityLabel("Find duplicates")
             }
             .padding(.trailing)
+            .padding(.bottom, 8)
             countLine
             if !selectedIDs.isEmpty {
                 selectionBar
@@ -305,7 +311,6 @@ struct ManagedFilesView: View {
         .padding(.vertical, 8)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal)
-        .padding(.bottom, 8)
     }
 
     /// REQ-MI-3/REQ-MI-9: horizontal slide/tap sort bar. Tap sorts
