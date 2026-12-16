@@ -3,6 +3,8 @@ import CryptoKit
 import Photos
 import PondCore
 
+enum PondDeleteScope { case device, drive, both }
+
 /// A user-picked file/folder remembered as part of the managed set
 /// (REQ-MI-2/REQ-MI-5). Local picks keep a security-scoped bookmark;
 /// remote picks keep their path relative to the drive root plus the
@@ -1561,8 +1563,6 @@ final class ManagedIndexStore: ObservableObject {
     /// local copy, drive copy, or both (Synced). Photos assets
     /// delete in one PhotoKit request. Entries with no copies
     /// left are removed; indexes are rewritten split by side.
-    enum PondDeleteScope { case device, drive, both }
-
     func deleteSelected(selectedIDs: Set<String>, scope: PondDeleteScope) async {
         guard !isBusy else { return }
         let targets = entries.filter {
