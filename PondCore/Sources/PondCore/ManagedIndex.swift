@@ -185,16 +185,13 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     public var canBringBack: Bool { status == .remote }
 
     /// Display type, e.g. "JPG"; "File" when there is no extension.
-    /// Size including grouped paired video.
+    /// Size including grouped paired video (capacity only;
+    /// rows show the two sizes separately).
     public var displaySize: Int64 {
         size + max(pairedSize ?? 0, 0)
     }
 
     public var typeLabel: String {
-        if pairedRemote != nil {
-            let base = type.isEmpty ? "File" : type.uppercased()
-            return "\(base) + MOV"
-        }
         if type.isEmpty { return "File" }
         if type.contains(".") { return type } // UTI string
         return type.uppercased()

@@ -869,7 +869,9 @@ struct ManagedFilesView: View {
                 Text(entry.name)
                     .font(.body)
                     .lineLimit(2)
-                Text("\(entry.typeLabel) · \(PondFormat.byteSize(entry.displaySize)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))")
+                Text(entry.pairedSize.map {
+                        "\(entry.typeLabel) \(PondFormat.byteSize(entry.size)) + MOV \(PondFormat.byteSize($0)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))"
+                    } ?? "\(entry.typeLabel) · \(PondFormat.byteSize(entry.size)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text(entry.locationText)
