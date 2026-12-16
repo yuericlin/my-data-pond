@@ -1561,7 +1561,9 @@ final class ManagedIndexStore: ObservableObject {
     /// local copy, drive copy, or both (Synced). Photos assets
     /// delete in one PhotoKit request. Entries with no copies
     /// left are removed; indexes are rewritten split by side.
-    func deleteSelected(selectedIDs: Set<String>, iPhoneOnly: Bool) async {
+    enum PondDeleteScope { case device, drive, both }
+
+    func deleteSelected(selectedIDs: Set<String>, scope: PondDeleteScope) async {
         guard !isBusy else { return }
         let targets = entries.filter {
             selectedIDs.contains($0.id)
@@ -1574,7 +1576,7 @@ final class ManagedIndexStore: ObservableObject {
 
         // Photos assets first, one system confirmation.
         let photoIDs = targets.compactMap { entry -> String? in
-            guard entry.localPresent,
+            guard scope != .drive, entry.localPresent,
                   entry.local?.kind == .photos
             else { return nil }
             return entry.local?.sourceID
@@ -1586,16 +1588,18 @@ final class ManagedIndexStore: ObservableObject {
         }
 
         for target in targets {
-            if !iPhoneOnly, let paired = target.pairedRemote,
+            if scope != .device, let paired = target.pairedRemote,
                let resolved = resolve(location: paired, side: .remote) {
                 try? FileManager.default.removeItem(at: resolved.url)
                 resolved.accessing?.stopAccessingSecurityScopedResource()
             }
             guard let index = working.firstIndex(
                 where: { $0.id == target.id }) else { continue }
-            for side in iPhoneOnly
+            for side in scope == .device
                 ? [PondManagedSide.local]
-                : [PondManagedSide.local, .remote] {
+                : scope == .drive
+                    ? [PondManagedSide.remote]
+                    : [PondManagedSide.local, .remote] {
                 guard let location = target.location(on: side),
                       location.present else { continue }
                 if location.kind == .photos {
@@ -2265,7 +2269,7 @@ extension ManagedIndexStore {
                         entryID: entry.id, name: entry.name,
                         location: location, clearLocal: false,
                         sha256: sourceHash,
-                        partialNote: "drive copy could not be verified (\(error.localizedDescription)), so the iPhone copy was kept")),
+                        partialNote: "drive copy could not be verified (\(error.localizedDescription)), so the \(PondDevice.name) copy was kept")),
                     timings)
             }
             timings.hashVerify += Date().timeIntervalSince(started)
@@ -2342,7 +2346,7 @@ extension ManagedIndexStore {
         switch action {
         case .copyToDrive, .moveToDrive:
             guard let location = entry.local else {
-                throw PondError.message("No local copy on the iPhone.")
+                throw PondError.message("No local copy on the \(PondDevice.name).")
             }
             switch location.kind {
             case .photos:

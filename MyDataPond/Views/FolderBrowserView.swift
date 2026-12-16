@@ -269,7 +269,7 @@ struct FolderBrowserView: View {
                 Button {
                     showImporter = true
                 } label: {
-                    Label("Import from iPhone", systemImage: "square.and.arrow.down")
+                    Label("Import from \(PondDevice.name)", systemImage: "square.and.arrow.down")
                 }
             } label: {
                 Image(systemName: "plus")

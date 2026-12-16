@@ -1,5 +1,13 @@
 import Foundation
+import UIKit
 import PondCore
+
+/// "iPhone" or "iPad" for user-facing text.
+enum PondDevice {
+    static var name: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    }
+}
 
 /// Owns the connection to the user's USB drive.
 ///
@@ -87,7 +95,7 @@ final class DriveStore: ObservableObject {
             forKeys: [.volumeIsInternalKey]))?.volumeIsInternal
         guard PondManagedDrive.isAcceptableDriveVolume(isInternal: isInternal) else {
             pickedURL.stopAccessingSecurityScopedResource()
-            throw PondError.message("That folder is on this iPhone. Connect your USB drive and select its root folder instead.")
+            throw PondError.message("That folder is on this \(PondDevice.name). Connect your USB drive and select its root folder instead.")
         }
         do {
             let bookmark = try pickedURL.bookmarkData(

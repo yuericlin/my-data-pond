@@ -209,7 +209,7 @@ struct ManagedFilesView: View {
                 pendingMoveOrderIDs = []
             }
         } message: {
-            Text("\(pendingMoveCount) file(s) will be removed from this iPhone. They will remain on the drive, and you can bring them back later.")
+            Text("\(pendingMoveCount) file(s) will be removed from this \(PondDevice.name). They will remain on the drive, and you can bring them back later.")
         }
         .confirmationDialog(
             "Delete?",
@@ -218,27 +218,18 @@ struct ManagedFilesView: View {
                 set: { if !$0 { pendingDeleteIDs = nil } }),
             titleVisibility: .visible
         ) {
-            Button("Delete iPhone Only", role: .destructive) {
-                if let pendingDeleteIDs {
-                    let ids = pendingDeleteIDs
-                    selectedIDs = []
-                    Task {
-                        await store.deleteSelected(
-                            selectedIDs: ids, iPhoneOnly: true)
+            ForEach(deleteOptions, id: \.label) { option in
+                Button(option.label, role: .destructive) {
+                    if let pendingDeleteIDs {
+                        let ids = pendingDeleteIDs
+                        selectedIDs = []
+                        Task {
+                            await store.deleteSelected(
+                                selectedIDs: ids, scope: option.scope)
+                        }
                     }
+                    pendingDeleteIDs = nil
                 }
-                pendingDeleteIDs = nil
-            }
-            Button("Delete Both", role: .destructive) {
-                if let pendingDeleteIDs {
-                    let ids = pendingDeleteIDs
-                    selectedIDs = []
-                    Task {
-                        await store.deleteSelected(
-                            selectedIDs: ids, iPhoneOnly: false)
-                    }
-                }
-                pendingDeleteIDs = nil
             }
             Button("Cancel", role: .cancel) {
                 pendingDeleteIDs = nil
@@ -361,7 +352,7 @@ struct ManagedFilesView: View {
         VStack(alignment: .leading, spacing: 8) {
             capacityRow(
                 icon: "iphone",
-                name: "iPhone · \(store.entries.filter(\.localPresent).count) files",
+                name: "\(PondDevice.name) · \(store.entries.filter(\.localPresent).count) files",
                 total: driveStore.localCapacity.total,
                 free: driveStore.localCapacity.free,
                 managed: PondManagedIndex.managedLocalBytes(store.entries))
@@ -427,6 +418,37 @@ struct ManagedFilesView: View {
                 .frame(width: countDotSize, height: countDotSize)
             Text(text)
         }
+    }
+
+    private var deleteOptions: [(label: String, scope: PondDeleteScope)] {
+        let selected = store.entries.filter {
+            pendingDeleteIDs?.contains($0.id) == true
+        }
+        let hasLocalOnly = selected.contains {
+            $0.localPresent && !$0.remotePresent
+        }
+        let hasDriveOnly = selected.contains {
+            !$0.localPresent && $0.remotePresent
+        }
+        let hasSynced = selected.contains {
+            $0.localPresent && $0.remotePresent
+        }
+        let kinds = [hasLocalOnly, hasDriveOnly, hasSynced]
+            .filter { $0 }.count
+        if kinds > 1 {
+            return [
+                ("Delete from \(PondDevice.name)", .device),
+                ("Delete from Drive", .drive),
+                ("Delete Both \(PondDevice.name) and Drive", .both),
+            ]
+        }
+        if hasDriveOnly {
+            return [("Delete from Drive", .drive)]
+        }
+        if hasSynced {
+            return [("Delete Both \(PondDevice.name) and Drive", .both)]
+        }
+        return [("Delete from \(PondDevice.name)", .device)]
     }
 
     /// Total + showing + status breakdown counts, always
