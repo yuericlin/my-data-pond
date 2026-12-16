@@ -436,6 +436,16 @@ final class ManagedIndexStore: ObservableObject {
                     }
                 }
             }.value
+            activityMessage = "Checking iCloud…"
+            let needsDownload = await PhotosService
+                .probeNeedsDownload(
+                    localIdentifiers: metadata.map(\.localIdentifier)
+                ) { [weak self] done, total in
+                    Task { @MainActor in
+                        self?.activityMessage =
+                            "Checking iCloud… \(done) of \(total)"
+                    }
+                }
             photosFiles = metadata.map { photo in
                 PondScannedFile(
                     side: .local,
@@ -448,7 +458,9 @@ final class ManagedIndexStore: ObservableObject {
                     size: photo.size,
                     created: photo.created,
                     modified: photo.modified,
-                    type: photo.type)
+                    type: photo.type,
+                    needsDownload: needsDownload.contains(
+                        photo.localIdentifier))
             }
             photosScanned = true
         }

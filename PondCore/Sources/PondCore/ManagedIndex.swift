@@ -80,6 +80,9 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
     case remote
     case synced
     case missing
+    /// Local copy whose original must download from iCloud
+    /// (filter/count pseudo-status; entry.status stays local).
+    case iCloud
 
     public var label: String {
         switch self {
@@ -87,6 +90,7 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
         case .remote: return "Remote"
         case .synced: return "Synced"
         case .missing: return "Missing"
+        case .iCloud: return "iCloud"
         }
     }
 
@@ -96,6 +100,7 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
         case .synced: return 0
         case .local: return 1
         case .remote: return 2
+        case .iCloud: return 3
         case .missing: return 3
         }
     }
@@ -125,6 +130,8 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     /// this entry instead of its own Remote entry.
     public var pairedRemote: PondManagedLocation?
     public var pairedSize: Int64?
+    /// Original not on device; copying downloads from iCloud.
+    public var needsDownload: Bool?
     public var indexedAt: Date
     public var updatedAt: Date
 
@@ -141,6 +148,7 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         remote: PondManagedLocation? = nil,
         pairedRemote: PondManagedLocation? = nil,
         pairedSize: Int64? = nil,
+        needsDownload: Bool? = nil,
         indexedAt: Date,
         updatedAt: Date
     ) {
@@ -156,6 +164,7 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         self.remote = remote
         self.pairedRemote = pairedRemote
         self.pairedSize = pairedSize
+        self.needsDownload = needsDownload
         self.indexedAt = indexedAt
         self.updatedAt = updatedAt
     }
@@ -255,6 +264,7 @@ public struct PondScannedFile: Equatable, Sendable {
     public var accessed: Date?
     public var type: String
     public var sha256: String?
+    public var needsDownload: Bool?
 
     public init(
         side: PondManagedSide,
@@ -265,7 +275,8 @@ public struct PondScannedFile: Equatable, Sendable {
         modified: Date,
         accessed: Date? = nil,
         type: String,
-        sha256: String? = nil
+        sha256: String? = nil,
+        needsDownload: Bool? = nil
     ) {
         self.side = side
         self.location = location
@@ -276,6 +287,7 @@ public struct PondScannedFile: Equatable, Sendable {
         self.accessed = accessed
         self.type = type
         self.sha256 = sha256
+        self.needsDownload = needsDownload
     }
 }
 
@@ -367,7 +379,11 @@ public struct PondManagedFilter: Equatable, Sendable {
             if createdFrom != nil && created < lower { return false }
             if createdTo != nil && created > upper { return false }
         }
-        if !statuses.isEmpty && !statuses.contains(entry.status) {
+        if !statuses.isEmpty
+            && !statuses.contains(entry.status)
+            && !(statuses.contains(.iCloud)
+                 && entry.needsDownload == true
+                 && entry.localPresent && !entry.remotePresent) {
             return false
         }
         if !locations.isEmpty
@@ -526,6 +542,7 @@ public enum PondManagedIndex {
             guard entry.remote != nil else { return nil }
             var copy = entry
             copy.local = nil
+            copy.needsDownload = nil
             return copy
         }
     }
@@ -823,6 +840,9 @@ public enum PondManagedIndex {
                 entry.accessed = accessed
             }
             entry.type = scanned.type
+            if let needs = scanned.needsDownload {
+                entry.needsDownload = needs
+            }
             if entry.created == nil { entry.created = scanned.created }
             if let hash = scanned.sha256 { entry.sha256 = hash }
             entry.updatedAt = now
@@ -839,6 +859,7 @@ public enum PondManagedIndex {
                 accessed: scanned.accessed,
                 type: scanned.type,
                 sha256: scanned.sha256,
+                needsDownload: scanned.needsDownload,
                 indexedAt: now,
                 updatedAt: now)
             var location = scanned.location
