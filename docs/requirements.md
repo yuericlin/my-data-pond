@@ -22,6 +22,10 @@ iPhone and iPad (iOS 17+).
 - **REQ-DR-1** Connect: user plugs in the drive, taps Connect Drive, and
   selects the drive's root folder via `UIDocumentPickerViewController`
   (`.folder`). The app then manages the entire drive recursively.
+  A picked folder on this iPhone's internal storage
+  (`volumeIsInternal`) is rejected with an explanation and nothing
+  is saved; external USB volumes and cloud folders are accepted.
+  A saved root later found to be internal is dropped on reconnect.
 - **REQ-DR-2** Remember: the app saves a minimal security-scoped bookmark
   (plus the drive name) in UserDefaults and reconnects on later launches
   and when the app becomes active, without asking again. A stale bookmark

@@ -119,6 +119,12 @@ final class PondCoreTests: XCTestCase {
         XCTAssertEqual(PondFormat.byteSize(64_000_000_000), "64 GB")
     }
 
+    func testREQ_DR_1_rejectInternalVolume() {
+        XCTAssertFalse(PondManagedDrive.isAcceptableDriveVolume(isInternal: true))
+        XCTAssertTrue(PondManagedDrive.isAcceptableDriveVolume(isInternal: false))
+        XCTAssertTrue(PondManagedDrive.isAcceptableDriveVolume(isInternal: nil))
+    }
+
     // REQ-DR-3 regression: important-usage reading is 0 on external
     // FAT/exFAT drives; a later positive reading must win.
     func testREQ_DR_3_freeCapacityCandidates() {
