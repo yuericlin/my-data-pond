@@ -174,10 +174,15 @@ final class ManagedIndexTests: XCTestCase {
     // merging (same identity in both).
     func testREQ_MI_1_splitIndexes() {
         let synced = entry(
-            id: "s", local: location(path: "cat.jpg"),
+            id: "s", name: "cat.jpg",
+            local: location(path: "cat.jpg"),
             remote: location(path: "cat.jpg"))
-        let localOnlyEntry = entry(id: "l", local: location(path: "dog.jpg"))
-        let remoteOnlyEntry = entry(id: "r", remote: location(path: "bird.jpg"))
+        let localOnlyEntry = entry(
+            id: "l", name: "dog.jpg", size: 200,
+            local: location(path: "dog.jpg"))
+        let remoteOnlyEntry = entry(
+            id: "r", name: "bird.jpg", size: 300,
+            remote: location(path: "bird.jpg"))
         let all = [synced, localOnlyEntry, remoteOnlyEntry]
 
         let localIndex = PondManagedIndex.localOnly(all)
