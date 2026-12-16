@@ -264,6 +264,48 @@ final class ManagedIndexTests: XCTestCase {
             PondManagedIndex.bringBackEligible(all, selectedIDs: ["l", "s"]).count, 0)
     }
 
+    // REQ-MI-13: batch transfers process files in Managed Files
+    // list order (the full filtered+sorted sequence handed in as
+    // orderedIDs), not index order. Eligible entries missing
+    // from the sequence keep index order after sequenced ones;
+    // ineligible/unselected entries never appear.
+    func testREQ_MI_13_listOrderProcessing() {
+        let here = location(path: "x")
+        // Index order a, b, c, d (all Local) + synced s.
+        let all = [
+            entry(id: "a", local: here),
+            entry(id: "b", local: here),
+            entry(id: "c", local: here),
+            entry(id: "d", local: here),
+            entry(id: "s", local: here, remote: here),
+        ]
+        let selected: Set<String> = ["a", "b", "c", "d", "s"]
+        // List showed c, a, s, b (d selected then filtered out):
+        // Copy takes c, a, b in list order, then d appended;
+        // s is ineligible for Copy despite being sequenced.
+        XCTAssertEqual(
+            PondManagedIndex.copyToDriveEligible(
+                all, selectedIDs: selected,
+                orderedIDs: ["c", "a", "s", "b"]).map(\.id),
+            ["c", "a", "b", "d"])
+        // Move includes s at its list position.
+        XCTAssertEqual(
+            PondManagedIndex.moveToDriveEligible(
+                all, selectedIDs: selected,
+                orderedIDs: ["c", "a", "s", "b"]).map(\.id),
+            ["c", "a", "s", "b", "d"])
+        // No sequence (single context-menu action): index order.
+        XCTAssertEqual(
+            PondManagedIndex.copyToDriveEligible(
+                all, selectedIDs: selected).map(\.id),
+            ["a", "b", "c", "d"])
+        // Duplicate IDs in the sequence keep first position.
+        XCTAssertEqual(
+            PondManagedIndex.inListOrder(
+                Array(all.prefix(3)), orderedIDs: ["b", "b", "a"]).map(\.id),
+            ["b", "a", "c"])
+    }
+
     // REQ-MI-9: long-press column filters, AND-combined; empty
     // filter matches everything.
     func testREQ_MI_9_columnFilters() {

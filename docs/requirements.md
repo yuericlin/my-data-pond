@@ -280,7 +280,11 @@ authorization answer and the library is read through PhotoKit.
   thumbnail work. (Eligibility unit-tested.)
 - **REQ-MI-13** Transfer progress, pause, and resume: batch
   Copy/Move/Bring Back runs as a **persistent job**, one file at
-  a time, saved (versioned JSON in Application Support) after
+  a time **in the Managed Files list order shown when the action
+  started** (current sort key/direction over the full filtered
+  list, not just the visible page; selected files since filtered
+  out follow in index order; Resume keeps the job's saved
+  order), saved (versioned JSON in Application Support) after
   every file. A **progress card** replaces the bare spinner:
   action name, byte progress bar and percent, "312 of 1,684
   files · 412 MB of 2.1 GB", the current file's name and

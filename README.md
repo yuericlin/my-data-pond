@@ -57,7 +57,8 @@ NTFS drives do not mount on iPhone.
   from Drive — one local and one remote copy at most, originals
   stay in place unless you move them. Batch actions show a
   progress card (files/bytes, current file, speed, time
-  remaining) with Pause/Cancel, and an unfinished job can be
+  remaining) with Pause/Cancel, processing files in the list's
+  current sort order, and an unfinished job can be
   resumed next time — even after quitting the app or unplugging
   the drive
 - Graceful handling when the drive is unplugged

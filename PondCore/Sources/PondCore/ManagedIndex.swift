@@ -730,30 +730,66 @@ public enum PondManagedIndex {
 
     // MARK: - Multi-selection (REQ-MI-8)
 
+    /// REQ-MI-13: reorder eligible entries to follow the Managed
+    /// Files list order the user saw when starting the action
+    /// (`orderedIDs` = the full filtered+sorted list, not just the
+    /// visible page). Eligible entries missing from that sequence
+    /// (selected, then filtered out by a search change) keep
+    /// index order after the sequenced ones. Duplicate IDs in
+    /// the sequence keep their first position.
+    public static func inListOrder(
+        _ eligible: [PondManagedEntry],
+        orderedIDs: [String]
+    ) -> [PondManagedEntry] {
+        guard !orderedIDs.isEmpty else { return eligible }
+        var rank: [String: Int] = [:]
+        for (index, id) in orderedIDs.enumerated() where rank[id] == nil {
+            rank[id] = index
+        }
+        return eligible.enumerated()
+            .sorted { a, b in
+                let rankA = rank[a.element.id] ?? Int.max
+                let rankB = rank[b.element.id] ?? Int.max
+                if rankA != rankB { return rankA < rankB }
+                return a.offset < b.offset
+            }
+            .map(\.element)
+    }
+
     /// Entries in the selection a batch Copy to Drive may act on:
     /// only Local files. Synced/Remote/Missing are skipped (and
-    /// reported by the caller).
+    /// reported by the caller). `orderedIDs` (REQ-MI-13) puts
+    /// them in Managed Files list order for processing.
     public static func copyToDriveEligible(
         _ entries: [PondManagedEntry],
-        selectedIDs: Set<String>
+        selectedIDs: Set<String>,
+        orderedIDs: [String] = []
     ) -> [PondManagedEntry] {
-        entries.filter { selectedIDs.contains($0.id) && $0.canCopyToDrive }
+        inListOrder(
+            entries.filter { selectedIDs.contains($0.id) && $0.canCopyToDrive },
+            orderedIDs: orderedIDs)
     }
 
     /// Batch Move to Drive: Local and Synced files (present local
     /// copy). Remote/Missing selections are skipped.
     public static func moveToDriveEligible(
         _ entries: [PondManagedEntry],
-        selectedIDs: Set<String>
+        selectedIDs: Set<String>,
+        orderedIDs: [String] = []
     ) -> [PondManagedEntry] {
-        entries.filter { selectedIDs.contains($0.id) && $0.canMoveToDrive }
+        inListOrder(
+            entries.filter { selectedIDs.contains($0.id) && $0.canMoveToDrive },
+            orderedIDs: orderedIDs)
     }
 
     /// Batch Bring Back from Drive: only Remote files.
     public static func bringBackEligible(
         _ entries: [PondManagedEntry],
-        selectedIDs: Set<String>
+        selectedIDs: Set<String>,
+        orderedIDs: [String] = []
     ) -> [PondManagedEntry] {
-        entries.filter { selectedIDs.contains($0.id) && $0.canBringBack }
+        inListOrder(
+            entries.filter { selectedIDs.contains($0.id) && $0.canBringBack },
+            orderedIDs: orderedIDs)
     }
 }

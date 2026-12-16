@@ -266,8 +266,14 @@ final class ManagedIndexStore: ObservableObject {
     /// drive's `MyDataPond/` folder, the local original stays, and
     /// the file becomes Synced. Ineligible selections are skipped
     /// and counted in the summary.
-    func copyToDrive(selectedIDs: Set<String>) async {
-        await transfer(selectedIDs: selectedIDs, action: .copyToDrive)
+    /// `orderedIDs` is the Managed Files list order (full
+    /// filtered+sorted sequence) at action time; the job
+    /// processes files in that order (REQ-MI-13). Resume keeps
+    /// the order saved in the job.
+    func copyToDrive(selectedIDs: Set<String>, orderedIDs: [String] = []) async {
+        await transfer(
+            selectedIDs: selectedIDs, orderedIDs: orderedIDs,
+            action: .copyToDrive)
     }
 
     /// Move to Drive: Local selections are copied to the drive's
@@ -275,18 +281,25 @@ final class ManagedIndexStore: ObservableObject {
     /// after the copy is verified; Synced selections just have
     /// their local copy deleted. Either way the file ends Remote.
     /// Callers confirm with the user first (files leave the iPhone).
-    func moveToDrive(selectedIDs: Set<String>) async {
-        await transfer(selectedIDs: selectedIDs, action: .moveToDrive)
+    func moveToDrive(selectedIDs: Set<String>, orderedIDs: [String] = []) async {
+        await transfer(
+            selectedIDs: selectedIDs, orderedIDs: orderedIDs,
+            action: .moveToDrive)
     }
 
     /// Bring Back from Drive: only Remote selections; copies land
     /// in the iPhone `MyDataPond/` folder, the drive copy stays,
     /// and the file becomes Synced.
-    func bringBack(selectedIDs: Set<String>) async {
-        await transfer(selectedIDs: selectedIDs, action: .bringBack)
+    func bringBack(selectedIDs: Set<String>, orderedIDs: [String] = []) async {
+        await transfer(
+            selectedIDs: selectedIDs, orderedIDs: orderedIDs,
+            action: .bringBack)
     }
 
-    private func transfer(selectedIDs: Set<String>, action: PondTransferAction) async {
+    private func transfer(
+        selectedIDs: Set<String>, orderedIDs: [String],
+        action: PondTransferAction
+    ) async {
         guard !isBusy else { return }
         // REQ-MI-13: one job at a time. A paused/unfinished job
         // must be resumed or discarded before starting another.
@@ -297,11 +310,14 @@ final class ManagedIndexStore: ObservableObject {
         let eligible: [PondManagedEntry]
         switch action {
         case .copyToDrive:
-            eligible = PondManagedIndex.copyToDriveEligible(entries, selectedIDs: selectedIDs)
+            eligible = PondManagedIndex.copyToDriveEligible(
+                entries, selectedIDs: selectedIDs, orderedIDs: orderedIDs)
         case .moveToDrive:
-            eligible = PondManagedIndex.moveToDriveEligible(entries, selectedIDs: selectedIDs)
+            eligible = PondManagedIndex.moveToDriveEligible(
+                entries, selectedIDs: selectedIDs, orderedIDs: orderedIDs)
         case .bringBack:
-            eligible = PondManagedIndex.bringBackEligible(entries, selectedIDs: selectedIDs)
+            eligible = PondManagedIndex.bringBackEligible(
+                entries, selectedIDs: selectedIDs, orderedIDs: orderedIDs)
         }
         let skipped = selectedIDs.count - eligible.count
         guard !eligible.isEmpty else {

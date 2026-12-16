@@ -28,6 +28,10 @@ struct ManagedFilesView: View {
     /// Selection awaiting Move to Drive confirmation (REQ-MI-4:
     /// moving removes the iPhone copies, so it always confirms).
     @State private var pendingMoveIDs: Set<String>?
+    /// REQ-MI-13: list order captured when Move was tapped, so
+    /// the job processes files in the order shown then even if
+    /// the sort/search changes while confirming.
+    @State private var pendingMoveOrderIDs: [String] = []
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
@@ -57,6 +61,11 @@ struct ManagedFilesView: View {
             by: sortField,
             ascending: sortAscending)
     }
+
+    /// REQ-MI-13: full filtered+sorted list order (all filtered
+    /// entries, not just the visible page) handed to batch
+    /// actions so transfers process files in list order.
+    private var listOrderIDs: [String] { filtered.map(\.id) }
 
     private var page: PondManagedIndex.Page {
         PondManagedIndex.page(filtered, limit: limit)
@@ -172,11 +181,19 @@ struct ManagedFilesView: View {
         ) {
             Button("Move \(pendingMoveCount) File(s) to Drive", role: .destructive) {
                 if let pendingMoveIDs {
-                    Task { await store.moveToDrive(selectedIDs: pendingMoveIDs) }
+                    let orderIDs = pendingMoveOrderIDs
+                    Task {
+                        await store.moveToDrive(
+                            selectedIDs: pendingMoveIDs, orderedIDs: orderIDs)
+                    }
                 }
                 pendingMoveIDs = nil
+                pendingMoveOrderIDs = []
             }
-            Button("Cancel", role: .cancel) { pendingMoveIDs = nil }
+            Button("Cancel", role: .cancel) {
+                pendingMoveIDs = nil
+                pendingMoveOrderIDs = []
+            }
         } message: {
             Text("\(pendingMoveCount) file(s) will be removed from this iPhone. They will remain on the drive, and you can bring them back later.")
         }
@@ -422,7 +439,11 @@ struct ManagedFilesView: View {
             }
             HStack(spacing: 12) {
                 Button {
-                    Task { await store.copyToDrive(selectedIDs: selectedIDs) }
+                    let orderIDs = listOrderIDs
+                    Task {
+                        await store.copyToDrive(
+                            selectedIDs: selectedIDs, orderedIDs: orderIDs)
+                    }
                 } label: {
                     Label("Copy to Drive \(copyCount)", systemImage: "arrow.up.doc")
                         .frame(maxWidth: .infinity)
@@ -431,7 +452,11 @@ struct ManagedFilesView: View {
                 .disabled(copyCount == 0 || store.isBusy || !store.isDriveManaged)
 
                 Button {
-                    Task { await store.bringBack(selectedIDs: selectedIDs) }
+                    let orderIDs = listOrderIDs
+                    Task {
+                        await store.bringBack(
+                            selectedIDs: selectedIDs, orderedIDs: orderIDs)
+                    }
                 } label: {
                     Label("Bring Back \(bringBackCount)", systemImage: "arrow.down.doc")
                         .frame(maxWidth: .infinity)
@@ -441,6 +466,7 @@ struct ManagedFilesView: View {
             }
             Button(role: .destructive) {
                 pendingMoveIDs = selectedIDs
+                pendingMoveOrderIDs = listOrderIDs
             } label: {
                 Label("Move to Drive \(moveCount)", systemImage: "arrow.up.doc.fill")
                     .frame(maxWidth: .infinity)
@@ -648,7 +674,11 @@ struct ManagedFilesView: View {
     private func menuItems(for entry: PondManagedEntry) -> some View {
         if entry.canCopyToDrive {
             Button {
-                Task { await store.copyToDrive(selectedIDs: [entry.id]) }
+                let orderIDs = listOrderIDs
+                Task {
+                    await store.copyToDrive(
+                        selectedIDs: [entry.id], orderedIDs: orderIDs)
+                }
             } label: {
                 Label("Copy to Drive", systemImage: "arrow.up.doc")
             }
@@ -657,6 +687,7 @@ struct ManagedFilesView: View {
         if entry.canMoveToDrive {
             Button(role: .destructive) {
                 pendingMoveIDs = [entry.id]
+                pendingMoveOrderIDs = listOrderIDs
             } label: {
                 Label("Move to Drive", systemImage: "arrow.up.doc.fill")
             }
@@ -664,7 +695,11 @@ struct ManagedFilesView: View {
         }
         if entry.canBringBack {
             Button {
-                Task { await store.bringBack(selectedIDs: [entry.id]) }
+                let orderIDs = listOrderIDs
+                Task {
+                    await store.bringBack(
+                        selectedIDs: [entry.id], orderedIDs: orderIDs)
+                }
             } label: {
                 Label("Bring Back from Drive", systemImage: "arrow.down.doc")
             }
