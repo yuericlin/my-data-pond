@@ -80,8 +80,6 @@ struct ManagedSettingsView: View {
                 }
             } header: {
                 Text("USB Drive")
-            } footer: {
-                Text("Turning off or removing a pick stops managing it. Nothing is deleted.")
             }
 
             Section {
@@ -95,8 +93,6 @@ struct ManagedSettingsView: View {
                 addButtons(side: .local)
             } header: {
                 Text("iPhone")
-            } footer: {
-                Text("Turning off or removing a pick stops managing it. Nothing is deleted.")
             }
 
             // REQ-MI-16: previous session + all-time statistics,
