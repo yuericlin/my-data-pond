@@ -473,9 +473,6 @@ struct ManagedFilesView: View {
             }
             .buttonStyle(.bordered)
             .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
-            Text("Copy to Drive copies Local files to the drive's MyDataPond folder; Bring Back copies Remote files to the iPhone MyDataPond folder. Move to Drive also removes the iPhone copy. Ineligible files are skipped.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
