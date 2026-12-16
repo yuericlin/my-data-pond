@@ -747,15 +747,6 @@ struct ManagedFilesView: View {
 
     private var list: some View {
         List {
-            Color.clear
-                .frame(height: 0)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .background(GeometryReader { geo in
-                    Color.clear.preference(
-                        key: PullOffsetKey.self,
-                        value: geo.frame(in: .global).minY)
-                })
             resumeBanner
             photosBanner
 
