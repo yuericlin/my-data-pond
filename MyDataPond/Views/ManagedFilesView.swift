@@ -96,12 +96,12 @@ struct ManagedFilesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchField
             capacityLine
             driveBanner
                 .padding(.horizontal)
                 .padding(.top, 4)
             sortBar
+            searchField
             countLine
             if !selectedIDs.isEmpty {
                 selectionBar
@@ -420,6 +420,19 @@ struct ManagedFilesView: View {
         }
     }
 
+    private var countOrder: [PondManagedStatus] {
+        [.local, .synced, .iCloud, .syncedICloud, .remote]
+    }
+
+    private func countLabel(_ status: PondManagedStatus) -> String {
+        switch status {
+        case .local: return "\(PondDevice.name) Offline"
+        case .iCloud: return "iCloud"
+        case .remote: return "Drive Only"
+        default: return status.label
+        }
+    }
+
     private var deleteOptions: [(label: String, scope: PondDeleteScope)] {
         let selected = store.entries.filter {
             pendingDeleteIDs?.contains($0.id) == true
@@ -464,10 +477,9 @@ struct ManagedFilesView: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             HStack(spacing: 12) {
-                ForEach(PondManagedStatus.allCases.filter {
-                    $0 != .missing
-                        && (store.connectedInfo != nil
-                            || $0 == .local || $0 == .iCloud)
+                ForEach(countOrder.filter {
+                    store.connectedInfo != nil
+                        || $0 == .local || $0 == .iCloud
                 }, id: \.self) { status in
                     HStack(spacing: 4) {
                         Circle()
@@ -475,7 +487,7 @@ struct ManagedFilesView: View {
                             .frame(
                                 width: countDotSize,
                                 height: countDotSize)
-                        Text("\(status.label) \(counts[status] ?? 0)")
+                        Text("\(countLabel(status)) \(counts[status] ?? 0)")
                             .monospacedDigit()
                     }
                 }
