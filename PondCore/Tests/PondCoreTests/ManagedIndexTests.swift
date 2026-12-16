@@ -144,6 +144,31 @@ final class ManagedIndexTests: XCTestCase {
 
 
 
+
+    // Orphan cleanup: neither-side entries are removed when
+    // both sides were scanned; kept without a drive scan.
+    func testOrphanCleanup() {
+        let orphan = entry(
+            id: "o", local: location(path: "gone.jpg"),
+            remote: location(path: "gone.jpg"))
+        let kept = entry(id: "k", local: location(path: "here.jpg"))
+        let scanned = [PondScannedFile(
+            side: .local, location: location(path: "here.jpg"),
+            name: "here.jpg", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000),
+            type: "jpg")]
+        let withDrive = PondManagedIndex.reconcile(
+            entries: [orphan, kept],
+            scannedLocal: scanned, scannedRemote: [],
+            remoteScanned: true, now: now)
+        XCTAssertEqual(withDrive.map(\.id), ["k"])
+        let noDrive = PondManagedIndex.reconcile(
+            entries: [orphan, kept],
+            scannedLocal: scanned, scannedRemote: [],
+            remoteScanned: false, now: now)
+        XCTAssertEqual(Set(noDrive.map(\.id)), ["o", "k"])
+    }
+
     // REQ-MI-1: split indexes — local index stores only local
     // info, drive index only drive info; Synced is derived by
     // merging (same identity in both).
@@ -241,8 +266,9 @@ final class ManagedIndexTests: XCTestCase {
         let vanished = PondManagedIndex.reconcile(
             entries: [known], scannedLocal: [], scannedRemote: [],
             remoteScanned: true, activeSourceIDs: [], now: now)
-        XCTAssertEqual(vanished.count, 1)
-        XCTAssertEqual(vanished.first?.status, .missing)
+        // Orphan cleanup: found on neither side with both
+        // scanned -> removed, not shown as Missing.
+        XCTAssertEqual(vanished.count, 0)
 
         // Drive not connected: remote state is preserved.
         let offline = PondManagedIndex.reconcile(

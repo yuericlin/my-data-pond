@@ -644,7 +644,21 @@ public enum PondManagedIndex {
                 result[index].updatedAt = now
             }
         }
-        return dedupeSameSlot(result)
+        let deduped = dedupeSameSlot(result)
+        // Orphan cleanup: with both sides scanned (drive
+        // connected), an entry found on neither side is
+        // removed from the indexes instead of shown as
+        // Missing. Without a drive scan nothing is cleaned —
+        // the copy may still be on the drive. Photos entries
+        // are kept while Photos was not scanned.
+        guard remoteScanned else { return deduped }
+        return deduped.filter { entry in
+            if entry.status != .missing { return true }
+            if !photosScanned, entry.local?.kind == .photos {
+                return true
+            }
+            return false
+        }
     }
 
     private static func isActive(

@@ -352,7 +352,7 @@ struct ManagedFilesView: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             HStack(spacing: 12) {
-                ForEach(PondManagedStatus.allCases, id: \.self) { status in
+                ForEach(PondManagedStatus.allCases.filter { $0 != .missing }, id: \.self) { status in
                     HStack(spacing: 4) {
                         Circle()
                             .fill(pillColor(status))
@@ -1270,7 +1270,7 @@ private struct ManagedFilterSheet: View {
         case .status:
             checklist(
                 title: "Status",
-                options: PondManagedStatus.allCases.map { status in
+                options: PondManagedStatus.allCases.filter { $0 != .missing }.map { status in
                     (label: status.label,
                      count: entries.filter { $0.status == status }.count)
                 },
