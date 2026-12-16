@@ -590,7 +590,7 @@ final class ManagedIndexStore: ObservableObject {
             case .moveToDrive:
                 summaryMessage = "Nothing to move: only Local or Archived files can be moved to the drive."
             case .bringBack:
-                summaryMessage = "Nothing to bring back: only Remote files can be brought back."
+                summaryMessage = "Nothing to retrieve: only Drive Only files can be retrieved."
             }
             return
         }
@@ -2383,11 +2383,11 @@ extension ManagedIndexStore {
             }
         case .bringBack:
             guard let location = entry.remote, let driveRoot = input.driveRoot else {
-                throw PondError.message("No copy on the drive to bring back.")
+                throw PondError.message("No copy on the drive to retrieve.")
             }
             switch location.kind {
             case .photos:
-                throw PondError.message("No copy on the drive to bring back.")
+                throw PondError.message("No copy on the drive to retrieve.")
             case .managedFolder:
                 return (driveRoot.appendingPathComponent("MyDataPond", isDirectory: true)
                     .appendingPathComponent(location.relativePath), nil)

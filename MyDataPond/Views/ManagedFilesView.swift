@@ -262,8 +262,7 @@ struct ManagedFilesView: View {
         .padding(.vertical, 8)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal)
-        .padding(.top, 2)
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
     }
 
     /// REQ-MI-3/REQ-MI-9: horizontal slide/tap sort bar. Tap sorts
