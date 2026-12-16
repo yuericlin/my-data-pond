@@ -577,6 +577,99 @@ public enum PondTransferProfileCoding {
     }
 }
 
+
+/// REQ-MI-16: cumulative transfer statistics across all
+/// sessions, shown in Settings > Statistics (before About)
+/// alongside the previous session's profile (REQ-MI-14).
+/// The average speed is total bytes / total elapsed; Reset
+/// clears these totals so the average starts fresh (the last
+/// session's profile is kept). Persisted in its own versioned
+/// file; added to at every transfer stopping point.
+public struct PondTransferStatistics: Codable, Equatable, Sendable {
+    public static let currentVersion = 1
+    public static let fileName = "transfer-statistics.json"
+
+    public var version: Int
+    public var sessions: Int
+    public var files: Int
+    public var bytes: Int64
+    public var elapsedSeconds: Double
+    public var otherSeconds: Double
+    public var timings: PondTransferPhaseTimings
+
+    public init() {
+        self.version = Self.currentVersion
+        self.sessions = 0
+        self.files = 0
+        self.bytes = 0
+        self.elapsedSeconds = 0
+        self.otherSeconds = 0
+        self.timings = PondTransferPhaseTimings()
+    }
+
+    public mutating func add(_ profile: PondTransferProfile) {
+        sessions += 1
+        files += profile.files
+        bytes += profile.bytes
+        elapsedSeconds += profile.elapsedSeconds
+        otherSeconds += profile.otherSeconds
+        timings.add(profile.timings)
+    }
+
+    /// All-time average speed (total bytes / total elapsed).
+    public var averageMegabytesPerSecond: Double {
+        guard elapsedSeconds > 0 else { return 0 }
+        return Double(bytes) / 1_000_000 / elapsedSeconds
+    }
+
+    public var phaseRows: [PondTransferPhaseRow] {
+        let rows: [(String, Double)] = [
+            ("Copy / export write", timings.copyWrite),
+            ("iCloud prefetch download", timings.prefetchDownload),
+            ("Hash / verify", timings.hashVerify),
+            ("Destination listing", timings.destinationListing),
+            ("Job save", timings.jobSave),
+            ("Index checkpoint", timings.indexCheckpoint),
+            ("Photos lookup", timings.photosLookup),
+            ("Other", otherSeconds),
+        ]
+        return rows.map { label, seconds in
+            PondTransferPhaseRow(
+                label: label, seconds: seconds,
+                share: elapsedSeconds > 0
+                    ? min(1, seconds / elapsedSeconds) : 0)
+        }
+    }
+
+    /// "12 session(s), 3,400 file(s), 4.2 GB, 6.5 min, avg 10.8 MB/s"
+    public var summaryText: String {
+        "\(sessions) session(s), \(files) file(s), "
+            + "\(PondFormat.byteSize(bytes)), "
+            + "\(PondTransferProfile.durationText(elapsedSeconds)), "
+            + String(format: "avg %.1f MB/s", averageMegabytesPerSecond)
+    }
+}
+
+public enum PondTransferStatisticsCoding {
+    public static func encode(
+        _ statistics: PondTransferStatistics
+    ) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(statistics)
+    }
+
+    /// Nil for unreadable data or an unknown version; the
+    /// caller then starts from zero.
+    public static func decode(_ data: Data) -> PondTransferStatistics? {
+        guard let statistics = try? JSONDecoder().decode(
+                PondTransferStatistics.self, from: data),
+              statistics.version == PondTransferStatistics.currentVersion
+        else { return nil }
+        return statistics
+    }
+}
+
 /// REQ-MI-15: which upcoming files to prefetch. Pure window
 /// logic: at most `limit` files are tracked at once (downloading
 /// or downloaded into the temp cache, including the file whose

@@ -49,6 +49,7 @@ struct ManagedSettingsView: View {
     }
 
     @State private var picker: PickerKind?
+    @State private var confirmingResetStatistics = false
 
     /// REQ-DR-8 legend dot, scaling with Dynamic Type.
     @ScaledMetric(relativeTo: .footnote) private var legendDotSize: CGFloat = 10
@@ -97,24 +98,36 @@ struct ManagedSettingsView: View {
                 Text("Photos and picked folders/files are indexed in place — they are not copied into MyDataPond. Turning a source off or removing a pick stops managing it; nothing is deleted, and files already on the drive become Remote. Turning it back on rescans it.")
             }
 
+            // REQ-MI-16: previous session + all-time statistics,
+            // before About. Reset clears the all-time average.
+            Section("Statistics") {
+                if let profile = store.lastTransferProfile {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Last session")
+                            .font(.headline)
+                        Text(profile.summaryText)
+                        phaseRows(profile.phaseRows)
+                    }
+                } else {
+                    Text("No transfers yet.")
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("All time")
+                        .font(.headline)
+                    Text(store.transferStatistics.summaryText)
+                    phaseRows(store.transferStatistics.phaseRows)
+                }
+                Button(role: .destructive) {
+                    confirmingResetStatistics = true
+                } label: {
+                    Label("Reset Statistics", systemImage: "arrow.counterclockwise")
+                }
+                .disabled(store.transferStatistics.sessions == 0)
+            }
+
             Section("About") {
                 LabeledContent("Version", value: Self.versionText)
-                if let profile = store.lastTransferProfile {
-                    // REQ-MI-14: where the last transfer's time
-                    // went, so slowness has numbers.
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(profile.summaryText)
-                        ForEach(profile.phaseRows, id: \.label) { row in
-                            HStack {
-                                Text(row.label)
-                                Spacer()
-                                Text("\(PondTransferProfile.durationText(row.seconds)) · \(Int((row.share * 100).rounded()))%")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .font(.callout)
-                        }
-                    }
-                }
                 Text("My Data Pond is an independent file manager, not affiliated with or endorsed by Apple or any drive manufacturer. Your files stay on your iPhone and your drive — the app has no cloud and sends nothing anywhere. Always keep another copy of important files; use is at your own responsibility.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -124,6 +137,18 @@ struct ManagedSettingsView: View {
             }
         }
         .task { store.refreshPhotosAuthorization() }
+        .confirmationDialog(
+            "Reset all-time statistics?",
+            isPresented: $confirmingResetStatistics,
+            titleVisibility: .visible
+        ) {
+            Button("Reset Statistics", role: .destructive) {
+                store.resetStatistics()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Sessions, files, bytes, time, and the average speed start over. The last session is kept.")
+        }
         .navigationTitle("Managed Folders & Files")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $picker) { kind in
@@ -351,6 +376,18 @@ struct ManagedSettingsView: View {
             Image(systemName: "folder.fill")
         }
         .badge("Built-in")
+    }
+
+    private func phaseRows(_ rows: [PondTransferPhaseRow]) -> some View {
+        ForEach(rows, id: \.label) { row in
+            HStack {
+                Text(row.label)
+                Spacer()
+                Text("\(PondTransferProfile.durationText(row.seconds)) · \(Int((row.share * 100).rounded()))%")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.callout)
+        }
     }
 
     /// REQ-MI-10: Photos built-in source, toggle default ON. The

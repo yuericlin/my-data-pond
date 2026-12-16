@@ -390,3 +390,14 @@ authorization answer and the library is read through PhotoKit.
   the cache, cleaned on next launch/job start and on
   Discard. Download time profiles separately from drive
   write time (REQ-MI-14). (Window planner unit-tested.)
+- **REQ-MI-16** Statistics: Settings has a **Statistics**
+  section **before About** showing the **previous session**
+  (REQ-MI-14 profile: files, bytes, duration, MB/s, phase
+  breakdown) and **all-time** cumulative totals (sessions,
+  files, bytes, total duration, phase breakdown, and
+  **average MB/s** = total bytes / total elapsed), persisted
+  in their own versioned file and added to at every transfer
+  stopping point. **Reset Statistics** (with confirmation)
+  clears the all-time totals so the average starts fresh;
+  the last session is kept. (Accumulation/average/coding
+  unit-tested.)

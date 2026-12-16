@@ -285,8 +285,10 @@ final class ManagedIndexStore: ObservableObject {
     /// or left over from a previous launch / drive unplug).
     @Published private(set) var pendingJob: PondTransferJob?
     /// REQ-MI-14: per-phase timing profile of the last transfer
-    /// run, for Settings > About diagnostics.
+    /// run, for Settings > Statistics.
     @Published private(set) var lastTransferProfile: PondTransferProfile?
+    /// REQ-MI-16: cumulative all-time transfer statistics.
+    @Published private(set) var transferStatistics = PondTransferStatistics()
 
     private let driveStore: DriveStore
     private var hasLoaded = false
@@ -308,6 +310,10 @@ final class ManagedIndexStore: ObservableObject {
         }
         if let data = try? Data(contentsOf: Self.transferProfileURL) {
             lastTransferProfile = PondTransferProfileCoding.decode(data)
+        }
+        if let data = try? Data(contentsOf: Self.transferStatisticsURL),
+           let statistics = PondTransferStatisticsCoding.decode(data) {
+            transferStatistics = statistics
         }
         // Created once here so per-file job saves and index
         // checkpoints never pay a createDirectory (REQ-MI-13).
@@ -611,17 +617,33 @@ final class ManagedIndexStore: ObservableObject {
         }.value
     }
 
-    /// REQ-MI-14: persist the last run's phase profile for
-    /// Settings > About. Separate file; the job format is
-    /// untouched.
+    /// REQ-MI-14/16: persist the last run's phase profile and
+    /// fold it into the cumulative statistics, for Settings >
+    /// Statistics. Separate files; the job format is untouched.
     private func saveProfile(_ profile: PondTransferProfile) async {
         lastTransferProfile = profile
-        let url = Self.transferProfileURL
+        transferStatistics.add(profile)
+        let statistics = transferStatistics
+        let profileURL = Self.transferProfileURL
+        let statisticsURL = Self.transferStatisticsURL
         await Task.detached(priority: .utility) {
-            guard let data = try? PondTransferProfileCoding.encode(profile)
-            else { return }
-            try? data.write(to: url, options: .atomic)
+            if let data = try? PondTransferProfileCoding.encode(profile) {
+                try? data.write(to: profileURL, options: .atomic)
+            }
+            if let data = try? PondTransferStatisticsCoding.encode(statistics) {
+                try? data.write(to: statisticsURL, options: .atomic)
+            }
         }.value
+    }
+
+    /// REQ-MI-16: Reset Statistics — clears the all-time totals
+    /// (and so the average); the last session's profile stays.
+    func resetStatistics() {
+        transferStatistics = PondTransferStatistics()
+        let url = Self.transferStatisticsURL
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     /// REQ-MI-13 performance: the destination folder is created
@@ -1504,6 +1526,10 @@ final class ManagedIndexStore: ObservableObject {
 
     private static var transferProfileURL: URL {
         appSupportFolder.appendingPathComponent(PondTransferProfile.fileName)
+    }
+
+    private static var transferStatisticsURL: URL {
+        appSupportFolder.appendingPathComponent(PondTransferStatistics.fileName)
     }
 
     private nonisolated static func isPath(_ path: String, inside root: String) -> Bool {

@@ -212,6 +212,48 @@ final class TransferJobTests: XCTestCase {
         XCTAssertEqual(overlapped.megabytesPerSecond, 0, accuracy: 0.001)
     }
 
+
+    // REQ-MI-16: cumulative statistics accumulation, all-time
+    // average, phase rows, coding round-trip, and reset value.
+    func testREQ_MI_16_statistics() throws {
+        var timings = PondTransferPhaseTimings()
+        timings.copyWrite = 80
+        let first = PondTransferProfile(
+            action: .copyToDrive, startedAt: now,
+            endedAt: now.addingTimeInterval(100),
+            files: 100, bytes: 1_000_000_000, timings: timings)
+        let second = PondTransferProfile(
+            action: .copyToDrive, startedAt: now,
+            endedAt: now.addingTimeInterval(50),
+            files: 50, bytes: 1_000_000_000, timings: timings)
+
+        var statistics = PondTransferStatistics()
+        XCTAssertEqual(statistics.sessions, 0)
+        XCTAssertEqual(statistics.averageMegabytesPerSecond, 0)
+        statistics.add(first)
+        statistics.add(second)
+        XCTAssertEqual(statistics.sessions, 2)
+        XCTAssertEqual(statistics.files, 150)
+        XCTAssertEqual(statistics.bytes, 2_000_000_000)
+        XCTAssertEqual(statistics.elapsedSeconds, 150, accuracy: 0.001)
+        // Average is total bytes / total time, not mean of speeds.
+        XCTAssertEqual(
+            statistics.averageMegabytesPerSecond,
+            2_000.0 / 150.0, accuracy: 0.001)
+        XCTAssertEqual(statistics.timings.copyWrite, 160, accuracy: 0.001)
+        XCTAssertEqual(statistics.otherSeconds, 20, accuracy: 0.001)
+        XCTAssertEqual(statistics.phaseRows.count, 8)
+        XCTAssertTrue(statistics.summaryText.contains("avg 13.3 MB/s"))
+
+        let data = try PondTransferStatisticsCoding.encode(statistics)
+        XCTAssertEqual(PondTransferStatisticsCoding.decode(data), statistics)
+        XCTAssertNil(PondTransferStatisticsCoding.decode(Data("{}".utf8)))
+
+        // Reset value: a fresh statistics value is all zero.
+        XCTAssertEqual(PondTransferStatistics().sessions, 0)
+        XCTAssertEqual(PondTransferStatistics().bytes, 0)
+    }
+
     // REQ-MI-15: the prefetch window holds at most 3 tracked
     // files, taken in job order, skipping non-prefetchable
     // entries and ones already downloading/cached.
