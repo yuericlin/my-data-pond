@@ -963,29 +963,17 @@ private struct ManagedThumbnailView: View {
         // for most assets, and the icon covers the rest.
         if entry.localPresent, entry.local?.kind == .photos,
            let assetID = entry.local?.sourceID {
-            let fetched = PHAsset.fetchAssets(
-                withLocalIdentifiers: [assetID], options: nil)
-            guard let asset = fetched.firstObject else { return }
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .opportunistic
-            options.resizeMode = .fast
-            options.isNetworkAccessAllowed = false
-            PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: CGSize(
-                    width: side * displayScale,
-                    height: side * displayScale),
-                contentMode: .aspectFill,
-                options: options
-            ) { result, _ in
-                // Opportunistic: degraded first, then final.
-                guard let result else { return }
-                Task { @MainActor in
-                    guard loadedKey == key else { return }
-                    image = result
-                    ManagedThumbnailCache.shared.setObject(
-                        result, forKey: key as NSString)
-                }
+            let targetSize = CGSize(
+                width: side * displayScale,
+                height: side * displayScale)
+            Task {
+                guard let result = await ManagedThumbnailLoader
+                    .photoThumbnail(assetID: assetID, targetSize: targetSize),
+                      loadedKey == key
+                else { return }
+                image = result
+                ManagedThumbnailCache.shared.setObject(
+                    result, forKey: key as NSString)
             }
             return
         }
@@ -993,22 +981,64 @@ private struct ManagedThumbnailView: View {
         guard PondMedia.hasThumbnail(forFileName: entry.name),
               let target = store.previewTarget(for: entry)
         else { return }
-        let request = QLThumbnailGenerator.Request(
-            fileAt: target.url,
-            size: CGSize(width: side, height: side),
-            scale: displayScale,
-            representationTypes: .thumbnail)
-        QLThumbnailGenerator.shared.generateRepresentations(for: request) {
-            representation, _, _ in
-            let result = representation?.uiImage
-            Task { @MainActor in
-                target.accessing?.stopAccessingSecurityScopedResource()
-                guard loadedKey == key, let result else { return }
-                image = result
-                ManagedThumbnailCache.shared.setObject(
-                    result, forKey: key as NSString)
+        let size = CGSize(width: side, height: side)
+        let scale = displayScale
+        Task {
+            let result = await ManagedThumbnailLoader.fileThumbnail(
+                url: target.url, size: size, scale: scale)
+            target.accessing?.stopAccessingSecurityScopedResource()
+            guard loadedKey == key, let result else { return }
+            image = result
+            ManagedThumbnailCache.shared.setObject(
+                result, forKey: key as NSString)
+        }
+    }
+}
+
+
+/// Non-isolated thumbnail fetching. The PhotoKit/QuickLook
+/// completion handlers must NOT be inferred @MainActor (load()
+/// is @MainActor): QuickLook calls back on its own queue and
+/// the runtime isolation check crashes
+/// (_dispatch_assert_queue_fail, seen on device 2026-12-16).
+/// These helpers run off the main actor and only resume a
+/// continuation; the view hops back to @MainActor to set state.
+private enum ManagedThumbnailLoader {
+    nonisolated static func photoThumbnail(
+        assetID: String, targetSize: CGSize
+    ) async -> UIImage? {
+        let fetched = PHAsset.fetchAssets(
+            withLocalIdentifiers: [assetID], options: nil)
+        guard let asset = fetched.firstObject else { return nil }
+        let options = PHImageRequestOptions()
+        // Single final callback (not opportunistic degraded+final)
+        // so the continuation resumes exactly once.
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = false
+        return await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: targetSize,
+                contentMode: .aspectFill,
+                options: options
+            ) { @Sendable result, _ in
+                continuation.resume(returning: result)
             }
         }
+    }
+
+    nonisolated static func fileThumbnail(
+        url: URL, size: CGSize, scale: CGFloat
+    ) async -> UIImage? {
+        let request = QLThumbnailGenerator.Request(
+            fileAt: url,
+            size: size,
+            scale: scale,
+            representationTypes: .thumbnail)
+        let representation = try? await QLThumbnailGenerator.shared
+            .generateBestRepresentation(for: request)
+        return representation?.uiImage
     }
 }
 
