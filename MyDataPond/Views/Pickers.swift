@@ -81,8 +81,31 @@ struct ImportPicker: UIViewControllerRepresentable {
     }
 }
 
-/// Quick Look preview for a single file (REQ-BR-4).
-struct QuickLookPreview: UIViewControllerRepresentable {
+/// Quick Look preview for a single file (REQ-BR-4), with an
+/// explicit Done button: presented bare in a sheet, video
+/// playback offers no way out (swipe-down is trapped by the
+/// player controls), so the close affordance must not rely on
+/// the sheet gesture.
+struct QuickLookPreview: View {
+    var url: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            QuickLookPreviewController(url: url)
+                .ignoresSafeArea(edges: .bottom)
+                .navigationTitle(url.lastPathComponent)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+private struct QuickLookPreviewController: UIViewControllerRepresentable {
     var url: URL
 
     func makeCoordinator() -> Coordinator {

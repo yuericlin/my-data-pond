@@ -73,7 +73,7 @@ iPhone and iPad (iOS 17+).
   showing the relative parent path. (Matching logic unit-tested.)
 - **REQ-BR-3** Sort: by name/date/size, ascending/descending, folders
   always first. (Unit-tested.)
-- **REQ-BR-4** Preview: files open in Quick Look.
+- **REQ-BR-4** Preview: files open in Quick Look with an explicit Done button (video playback traps the sheet swipe-down, so closing must not rely on the gesture).
 
 ## REQ-OP — Operations
 
