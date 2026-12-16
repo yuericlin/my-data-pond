@@ -77,6 +77,190 @@ struct TransferProgressState {
     var cancelRequested = false
 }
 
+/// One Photos original (plus Live Photo paired video) already
+/// downloaded into the temp cache by the prefetcher (REQ-MI-15).
+/// `writtenNames` is primary first, as exported; destination
+/// names are assigned serially at write time, never here, so
+/// parallel downloads cannot race the destination listing.
+private struct PrefetchedPhoto: Sendable {
+    var folder: URL
+    var primaryName: String
+    var writtenNames: [String]
+}
+
+/// How one prefetch ended. A failure is not reported when it
+/// happens; it becomes that file's failure at its turn, counted
+/// once, and the pipeline continues with the next files.
+private enum PrefetchOutcome: Sendable {
+    case success(
+        PrefetchedPhoto, lookupSeconds: Double, downloadSeconds: Double)
+    case failure(message: String, downloadSeconds: Double)
+
+    var timings: PondTransferPhaseTimings {
+        var timings = PondTransferPhaseTimings()
+        switch self {
+        case .success(_, let lookupSeconds, let downloadSeconds):
+            timings.photosLookup += lookupSeconds
+            timings.prefetchDownload += downloadSeconds
+        case .failure(_, let downloadSeconds):
+            timings.prefetchDownload += downloadSeconds
+        }
+        return timings
+    }
+}
+
+/// REQ-MI-15: parallel iCloud prefetch for Copy/Move to Drive.
+/// With Photos Optimize Storage the originals live in iCloud,
+/// so a serial export-then-write pays network and USB one after
+/// the other. This pipeline downloads upcoming Photos originals
+/// (plus paired videos) into a temp cache, up to
+/// `PondPrefetchPlanner.windowLimit` tracked at once, while the
+/// writer copies earlier files to the drive in job order; at a
+/// file's turn its cached files are moved to the destination
+/// with names picked serially against the cached listing.
+///
+/// Pause/Cancel/unplug: no new prefetches start once the loop
+/// observes the stop (refill happens only at file boundaries),
+/// and teardown cancels in-flight downloads and deletes the
+/// cache, so Resume re-downloads at most the window. PhotoKit's
+/// writeData cannot be cancelled mid-download; a download that
+/// finishes anyway lands in the temp cache and is cleaned at
+/// the next launch/job start. Non-Photos entries are never
+/// prefetched. All state is main-actor; downloads run detached.
+@MainActor
+private final class PhotoPrefetcher {
+    static var cacheRoot: URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("MyDataPondPrefetch", isDirectory: true)
+    }
+
+    static func cleanCache() {
+        try? FileManager.default.removeItem(at: cacheRoot)
+    }
+
+    private var tasks: [String: Task<PrefetchOutcome, Never>] = [:]
+    private var folders: [String: URL] = [:]
+    /// Outcomes that already finished, for teardown timings.
+    private var finished: [String: PrefetchOutcome] = [:]
+    /// Entry IDs whose timings the caller already folded in.
+    private var accounted: Set<String> = []
+    private var stopped = false
+
+    /// Start downloads for the next window of upcoming Photos
+    /// entries. `assetIDs` maps prefetchable entry IDs to
+    /// PhotoKit local identifiers (built once per job).
+    func refill(
+        remainingIDs: [String],
+        prefetchableIDs: Set<String>,
+        assetIDs: [String: String]
+    ) {
+        guard !stopped else { return }
+        let candidates = PondPrefetchPlanner.candidates(
+            remainingIDs: remainingIDs,
+            prefetchableIDs: prefetchableIDs,
+            trackedIDs: Set(tasks.keys))
+        for entryID in candidates {
+            guard let assetID = assetIDs[entryID] else { continue }
+            // Unique temp folder per entry: parallel exports
+            // never share a directory or a filename.
+            let folder = Self.cacheRoot.appendingPathComponent(
+                UUID().uuidString, isDirectory: true)
+            folders[entryID] = folder
+            tasks[entryID] = Task.detached(priority: .userInitiated) {
+                [weak self] in
+                let outcome = await Self.download(
+                    assetID: assetID, folder: folder)
+                await self?.record(entryID: entryID, outcome: outcome)
+                return outcome
+            }
+        }
+    }
+
+    private func record(entryID: String, outcome: PrefetchOutcome) {
+        // Ignore completions after take/discard/teardown.
+        guard tasks[entryID] != nil else { return }
+        finished[entryID] = outcome
+    }
+
+    /// The outcome for a file whose turn has come, waiting for
+    /// its download if still in flight. Nil when the entry was
+    /// never prefetched (file source, Synced Move, ...); the
+    /// caller then exports directly as before. The caller folds
+    /// `outcome.timings` into the run profile exactly once.
+    func take(entryID: String) async -> PrefetchOutcome? {
+        guard let task = tasks.removeValue(forKey: entryID)
+        else { return nil }
+        folders.removeValue(forKey: entryID)
+        let outcome = await task.value
+        finished.removeValue(forKey: entryID)
+        accounted.insert(entryID)
+        return outcome
+    }
+
+    /// Drop a tracked entry that will not be written (skipped
+    /// at its turn): cancel its download, delete its cache, and
+    /// return any finished timings for the profile.
+    func discard(entryID: String) -> PondTransferPhaseTimings {
+        var timings = PondTransferPhaseTimings()
+        if let outcome = finished.removeValue(forKey: entryID),
+           !accounted.contains(entryID) {
+            timings.add(outcome.timings)
+            accounted.insert(entryID)
+        }
+        tasks.removeValue(forKey: entryID)?.cancel()
+        if let folder = folders.removeValue(forKey: entryID) {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        return timings
+    }
+
+    /// Stop the pipeline at a stopping point (pause, cancel,
+    /// unplug, finish): cancel in-flight downloads, delete the
+    /// whole cache, return finished-but-unwritten timings.
+    func teardown() -> PondTransferPhaseTimings {
+        stopped = true
+        var timings = PondTransferPhaseTimings()
+        for (entryID, outcome) in finished
+        where !accounted.contains(entryID) {
+            timings.add(outcome.timings)
+            accounted.insert(entryID)
+        }
+        for task in tasks.values {
+            task.cancel()
+        }
+        tasks.removeAll()
+        folders.removeAll()
+        finished.removeAll()
+        Self.cleanCache()
+        return timings
+    }
+
+    private nonisolated static func download(
+        assetID: String, folder: URL
+    ) async -> PrefetchOutcome {
+        try? FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true)
+        let started = Date()
+        do {
+            let exported = try await PhotosService.exportAsset(
+                localIdentifier: assetID,
+                toFolder: folder,
+                existingLowercased: [])
+            return .success(
+                PrefetchedPhoto(
+                    folder: folder,
+                    primaryName: exported.primaryName,
+                    writtenNames: exported.writtenNames),
+                lookupSeconds: exported.lookupSeconds,
+                downloadSeconds: exported.writeSeconds)
+        } catch {
+            return .failure(
+                message: error.localizedDescription,
+                downloadSeconds: Date().timeIntervalSince(started))
+        }
+    }
+}
+
 /// Owns the managed-files index (REQ-MI-1...REQ-MI-13): scanning the
 /// managed set, reconciling the local + drive indexes, Copy/Move
 /// to Drive and Bring Back, and the picked-source configuration. Pure logic lives in
@@ -129,6 +313,10 @@ final class ManagedIndexStore: ObservableObject {
         // checkpoints never pay a createDirectory (REQ-MI-13).
         try? FileManager.default.createDirectory(
             at: Self.appSupportFolder, withIntermediateDirectories: true)
+        // REQ-MI-15: a kill mid-job can orphan prefetched
+        // originals in the temp cache; clear them on launch.
+        // Resume simply re-downloads at most the window.
+        PhotoPrefetcher.cleanCache()
     }
 
     private static let managePhotosKey = "managePhotos"
@@ -399,6 +587,8 @@ final class ManagedIndexStore: ObservableObject {
         guard activeTransfer == nil else { return }
         pendingJob = nil
         try? FileManager.default.removeItem(at: Self.transferJobURL)
+        // REQ-MI-15: no prefetched originals outlive their job.
+        PhotoPrefetcher.cleanCache()
     }
 
     /// Persist the job after every file (REQ-MI-13 exact
@@ -560,6 +750,30 @@ final class ManagedIndexStore: ObservableObject {
                 folder: folder, namesLowercased: names)
         }
 
+        // REQ-MI-15: prefetch upcoming Photos originals (3 at a
+        // time) into a temp cache while the writer works in job
+        // order, overlapping iCloud download with USB write.
+        // Prefetchable = Copy/Move entries whose local copy is a
+        // Photos asset that still needs exporting (a Synced
+        // Move verifies the existing drive copy instead). Built
+        // once per job; eligibility is rechecked at each turn.
+        PhotoPrefetcher.cleanCache()
+        let prefetcher = PhotoPrefetcher()
+        var prefetchAssetIDs: [String: String] = [:]
+        if job.action != .bringBack {
+            for item in job.remaining {
+                guard let index = indexByID[item.entryID] else { continue }
+                let entry = working[index]
+                guard entry.local?.kind == .photos,
+                      let assetID = entry.local?.sourceID,
+                      !(job.action == .moveToDrive
+                        && entry.status == .synced)
+                else { continue }
+                prefetchAssetIDs[entry.id] = assetID
+            }
+        }
+        let prefetchableIDs = Set(prefetchAssetIDs.keys)
+
         var sinceCheckpoint = 0
         var lastCheckpoint = Date()
         var cancelledRemaining = 0
@@ -589,20 +803,36 @@ final class ManagedIndexStore: ObservableObject {
                 job.markProcessed(
                     entryID: item.entryID, name: name,
                     outcome: .skipped, now: Date())
+                timings.add(prefetcher.discard(entryID: item.entryID))
                 publishProgress()
                 await timedSaveJob()
                 continue
             }
             let entry = working[index]
 
+            // Top up the prefetch window, then take this file's
+            // outcome (waiting only if its download is still in
+            // flight; the next downloads keep running while it
+            // writes). The progress card shows this file — the
+            // one being written next — not the ones downloading
+            // behind it.
             currentShown = entry
             publishProgress()
             let started = Date()
+            prefetcher.refill(
+                remainingIDs: job.remaining.map { $0.entryID },
+                prefetchableIDs: prefetchableIDs,
+                assetIDs: prefetchAssetIDs)
+            let prefetched = await prefetcher.take(entryID: entry.id)
+            if let prefetched {
+                timings.add(prefetched.timings)
+            }
             let (result, fileTimings) = await performOne(
                 entry, action: job.action,
                 destination: &destination,
                 localSources: localSources,
-                resolvedRoots: resolvedRoots)
+                resolvedRoots: resolvedRoots,
+                prefetched: prefetched)
             let elapsed = Date().timeIntervalSince(started)
             timings.add(fileTimings)
             currentShown = nil
@@ -644,6 +874,11 @@ final class ManagedIndexStore: ObservableObject {
                 lastCheckpoint = Date()
             }
         }
+
+        // REQ-MI-15: every stopping point (pause, cancel,
+        // unplug, finish) stops the pipeline and deletes the
+        // temp cache; Resume re-downloads at most the window.
+        timings.add(prefetcher.teardown())
 
         let paused = (activeTransfer?.pauseRequested == true || driveLost)
             && cancelledRemaining == 0 && !job.remaining.isEmpty
@@ -773,11 +1008,13 @@ final class ManagedIndexStore: ObservableObject {
         action: PondTransferAction,
         destination: inout DestinationCache?,
         localSources: [PickedSource],
-        resolvedRoots: [String: URL]
+        resolvedRoots: [String: URL],
+        prefetched: PrefetchOutcome? = nil
     ) async -> (OneResult, PondTransferPhaseTimings) {
         if action != .bringBack, entry.local?.kind == .photos {
             return await performPhotosOne(
-                entry, action: action, destination: &destination)
+                entry, action: action, destination: &destination,
+                prefetched: prefetched)
         }
         let input = TransferInput(
             entries: [entry],
@@ -845,11 +1082,16 @@ final class ManagedIndexStore: ObservableObject {
     /// batches deletes at stopping points (one system
     /// confirmation per chunk; cancelling leaves entries
     /// Synced, nothing lost). A Synced Photos Move verifies the
-    /// existing drive copy first.
+    /// existing drive copy first. With REQ-MI-15 the original
+    /// usually arrives prefetched in the temp cache and is
+    /// moved to the drive here; without a prefetch outcome it
+    /// exports directly as before. A prefetch failure becomes
+    /// this file's failure, counted once.
     private func performPhotosOne(
         _ entry: PondManagedEntry,
         action: PondTransferAction,
-        destination: inout DestinationCache?
+        destination: inout DestinationCache?,
+        prefetched: PrefetchOutcome? = nil
     ) async -> (OneResult, PondTransferPhaseTimings) {
         var timings = PondTransferPhaseTimings()
         guard let driveRoot = connectedInfo?.root,
@@ -883,20 +1125,49 @@ final class ManagedIndexStore: ObservableObject {
                             entryID: entry.id, assetID: assetID)),
                     timings)
             }
-            let exported = try await PhotosService.exportAsset(
-                localIdentifier: assetID,
-                toFolder: destinationFolder,
-                existingLowercased: destination?.namesLowercased ?? [])
-            timings.photosLookup += exported.lookupSeconds
-            timings.copyWrite += exported.writeSeconds
-            for name in exported.writtenNames {
-                destination?.namesLowercased.insert(name.lowercased())
+            // The primary file's destination name, however the
+            // original got here: moved from the prefetch cache
+            // (REQ-MI-15) or exported straight to the drive.
+            let primaryName: String
+            if let prefetched {
+                switch prefetched {
+                case .failure(let message, _):
+                    // Nothing was written to the drive; this is
+                    // the file's one counted failure.
+                    return (.failure(message), timings)
+                case .success(let photo, _, _):
+                    do {
+                        primaryName = try await movePrefetched(
+                            photo,
+                            destinationFolder: destinationFolder,
+                            destination: &destination,
+                            timings: &timings)
+                    } catch {
+                        try? FileManager.default.removeItem(
+                            at: photo.folder)
+                        return (
+                            .failure(error.localizedDescription),
+                            timings)
+                    }
+                    try? FileManager.default.removeItem(at: photo.folder)
+                }
+            } else {
+                let exported = try await PhotosService.exportAsset(
+                    localIdentifier: assetID,
+                    toFolder: destinationFolder,
+                    existingLowercased: destination?.namesLowercased ?? [])
+                timings.photosLookup += exported.lookupSeconds
+                timings.copyWrite += exported.writeSeconds
+                for name in exported.writtenNames {
+                    destination?.namesLowercased.insert(name.lowercased())
+                }
+                primaryName = exported.primaryName
             }
             let primaryURL = destinationFolder
-                .appendingPathComponent(exported.primaryName)
+                .appendingPathComponent(primaryName)
             let location = PondManagedLocation(
                 kind: .managedFolder, rootName: "MyDataPond",
-                relativePath: exported.primaryName)
+                relativePath: primaryName)
             guard action == .moveToDrive else {
                 return (
                     .success(
@@ -957,6 +1228,67 @@ final class ManagedIndexStore: ObservableObject {
             }
             return (.failure(error.localizedDescription), timings)
         }
+    }
+
+    /// REQ-MI-15: move a prefetched original (plus paired
+    /// video) from the temp cache to the drive. Destination
+    /// names are assigned here, serially, against the cached
+    /// listing — parallel downloads never touch it — and
+    /// reserved in the cache before the move, so a failed move
+    /// cannot make a later file collide with a partial copy.
+    /// The paired video keeps the primary's destination base
+    /// name, as in a direct export. Returns the primary's
+    /// destination name; the move itself is the copy/write
+    /// phase (the download was profiled as prefetch).
+    private func movePrefetched(
+        _ photo: PrefetchedPhoto,
+        destinationFolder: URL,
+        destination: inout DestinationCache?,
+        timings: inout PondTransferPhaseTimings
+    ) async throws -> String {
+        var moves: [(source: URL, destinationName: String)] = []
+        var primaryDestinationName = ""
+        for (offset, name) in photo.writtenNames.enumerated() {
+            let wanted: String
+            if offset == 0 {
+                wanted = name
+            } else {
+                let ext = (name as NSString).pathExtension
+                let base = (primaryDestinationName as NSString)
+                    .deletingPathExtension
+                wanted = ext.isEmpty ? name : "\(base).\(ext)"
+            }
+            let destinationName = PondNaming.uniqueName(
+                for: wanted, isDirectory: false,
+                existingLowercased: destination?.namesLowercased ?? [])
+            destination?.namesLowercased.insert(
+                destinationName.lowercased())
+            if offset == 0 {
+                primaryDestinationName = destinationName
+            }
+            moves.append((
+                source: photo.folder.appendingPathComponent(name),
+                destinationName: destinationName))
+        }
+        guard !primaryDestinationName.isEmpty else {
+            throw PondError.message("That item has no original file to copy.")
+        }
+        let started = Date()
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                for move in moves {
+                    try FileManager.default.moveItem(
+                        at: move.source,
+                        to: destinationFolder.appendingPathComponent(
+                            move.destinationName))
+                }
+            }.value
+        } catch {
+            timings.copyWrite += Date().timeIntervalSince(started)
+            throw error
+        }
+        timings.copyWrite += Date().timeIntervalSince(started)
+        return primaryDestinationName
     }
 
     /// REQ-MI-10 preview: export a Photos asset's original to a

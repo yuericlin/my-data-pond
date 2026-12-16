@@ -373,8 +373,16 @@ public struct PondTransferRate: Equatable, Sendable {
 /// Whatever the phases do not account for is reported as Other,
 /// so a slow phase cannot hide.
 public struct PondTransferPhaseTimings: Codable, Equatable, Sendable {
-    /// Writing the copy: file copy, or Photos original export.
+    /// Writing the copy to its destination: file copy, Photos
+    /// export straight to the drive, or moving a prefetched
+    /// original from the temp cache to the drive.
     public var copyWrite: Double = 0
+    /// REQ-MI-15: downloading/exporting upcoming Photos
+    /// originals into the temp cache, up to 3 at a time, while
+    /// the writer copies earlier files. This phase overlaps the
+    /// wall clock (and itself), so phase shares can sum past
+    /// 100% — that overlap is the point.
+    public var prefetchDownload: Double = 0
     /// SHA-256 hashing and copy verification reads (Move only).
     public var hashVerify: Double = 0
     /// Listing the destination folder / picking a unique name.
@@ -388,13 +396,41 @@ public struct PondTransferPhaseTimings: Codable, Equatable, Sendable {
 
     public init() {}
 
+    private enum CodingKeys: String, CodingKey {
+        case copyWrite, prefetchDownload, hashVerify
+        case destinationListing, jobSave, indexCheckpoint
+        case photosLookup
+    }
+
+    /// Additive fields decode with defaults so a profile saved
+    /// by an older build (no prefetch phase) still loads.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        copyWrite = try container.decodeIfPresent(
+            Double.self, forKey: .copyWrite) ?? 0
+        prefetchDownload = try container.decodeIfPresent(
+            Double.self, forKey: .prefetchDownload) ?? 0
+        hashVerify = try container.decodeIfPresent(
+            Double.self, forKey: .hashVerify) ?? 0
+        destinationListing = try container.decodeIfPresent(
+            Double.self, forKey: .destinationListing) ?? 0
+        jobSave = try container.decodeIfPresent(
+            Double.self, forKey: .jobSave) ?? 0
+        indexCheckpoint = try container.decodeIfPresent(
+            Double.self, forKey: .indexCheckpoint) ?? 0
+        photosLookup = try container.decodeIfPresent(
+            Double.self, forKey: .photosLookup) ?? 0
+    }
+
     public var accountedSeconds: Double {
-        copyWrite + hashVerify + destinationListing
-            + jobSave + indexCheckpoint + photosLookup
+        copyWrite + prefetchDownload + hashVerify
+            + destinationListing + jobSave + indexCheckpoint
+            + photosLookup
     }
 
     public mutating func add(_ other: PondTransferPhaseTimings) {
         copyWrite += other.copyWrite
+        prefetchDownload += other.prefetchDownload
         hashVerify += other.hashVerify
         destinationListing += other.destinationListing
         jobSave += other.jobSave
@@ -458,6 +494,7 @@ public struct PondTransferProfile: Codable, Equatable, Sendable {
     public var phaseRows: [PondTransferPhaseRow] {
         let rows: [(String, Double)] = [
             ("Copy / export write", timings.copyWrite),
+            ("iCloud prefetch download", timings.prefetchDownload),
             ("Hash / verify", timings.hashVerify),
             ("Destination listing", timings.destinationListing),
             ("Job save", timings.jobSave),
@@ -481,12 +518,13 @@ public struct PondTransferProfile: Codable, Equatable, Sendable {
             + String(format: "%.1f MB/s", megabytesPerSecond)
     }
 
-    /// "Copy 82% · Hash/verify 3% · Listing 1% · Job save 2% ·
-    /// Index 4% · Photos 5% · Other 3%"
+    /// "Copy 82% · Prefetch 60% · Hash/verify 3% · Listing 1% ·
+    /// Job save 2% · Index 4% · Photos 5% · Other 3%" (Prefetch
+    /// overlaps the rest, so shares can sum past 100%.)
     public var breakdownText: String {
         let short = [
-            "Copy", "Hash/verify", "Listing", "Job save",
-            "Index", "Photos", "Other",
+            "Copy", "Prefetch", "Hash/verify", "Listing",
+            "Job save", "Index", "Photos", "Other",
         ]
         return zip(short, phaseRows).map { name, row in
             "\(name) \(Int((row.share * 100).rounded()))%"
@@ -536,5 +574,45 @@ public enum PondTransferProfileCoding {
               profile.version == PondTransferProfile.currentVersion
         else { return nil }
         return profile
+    }
+}
+
+/// REQ-MI-15: which upcoming files to prefetch. Pure window
+/// logic: at most `limit` files are tracked at once (downloading
+/// or downloaded into the temp cache, including the file whose
+/// turn is next), so the cache is bounded by the window and at
+/// most `limit` iCloud downloads run concurrently. Candidates
+/// are taken in job order; non-prefetchable files (file sources,
+/// Bring Back, Synced Moves) are skipped over, so downloads
+/// overlap whatever the writer is doing.
+public enum PondPrefetchPlanner {
+    /// Downloads in flight / files held in the temp cache.
+    public static let windowLimit = 3
+
+    /// Entry IDs to start prefetching now, in job order.
+    /// `remainingIDs` is the job's remaining order (current file
+    /// first); `prefetchableIDs` are the entries worth
+    /// downloading ahead; `trackedIDs` are already downloading
+    /// or cached. Returns at most `limit - trackedIDs.count`
+    /// IDs, never a tracked or non-prefetchable one.
+    public static func candidates(
+        remainingIDs: [String],
+        prefetchableIDs: Set<String>,
+        trackedIDs: Set<String>,
+        limit: Int = windowLimit
+    ) -> [String] {
+        var slots = limit - trackedIDs.count
+        guard slots > 0 else { return [] }
+        var result: [String] = []
+        for id in remainingIDs {
+            if slots == 0 { break }
+            guard prefetchableIDs.contains(id),
+                  !trackedIDs.contains(id),
+                  !result.contains(id)
+            else { continue }
+            result.append(id)
+            slots -= 1
+        }
+        return result
     }
 }

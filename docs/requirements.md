@@ -350,9 +350,11 @@ authorization answer and the library is read through PhotoKit.
 - **REQ-MI-14** Transfer profiling: every transfer run aggregates
   **per-phase timings** over the job (clock reads around each
   phase of each file; no per-file logs, negligible overhead):
-  copy/export write, hash/verify, destination listing/name
-  pick, job save, index checkpoint, Photos lookup/delete, and
-  Other (whatever the phases do not account for), plus total
+  copy/export write, iCloud prefetch download (REQ-MI-15;
+  overlaps the wall clock, so phase shares can sum past
+  100%), hash/verify, destination listing/name pick, job
+  save, index checkpoint, Photos lookup/delete, and Other
+  (whatever the phases do not account for), plus total
   elapsed, files, bytes, and MB/s. The last run's profile
   persists (its own versioned file; the job format is
   untouched) and is shown in the finish summary ("Last
@@ -361,3 +363,26 @@ authorization answer and the library is read through PhotoKit.
   is diagnosable from numbers. A pause/resume segment profiles
   as its own run. (Profile aggregation/formatting/coding
   unit-tested.)
+- **REQ-MI-15** Parallel iCloud prefetch: for Copy/Move to
+  Drive, upcoming Photos originals (plus Live Photo paired
+  videos) download into a temp cache **3 at a time** while
+  the writer copies earlier files to the drive, so iCloud
+  download (Photos Optimize Storage keeps originals off the
+  iPhone) overlaps the USB write instead of taking turns
+  with it. Job order is preserved: files are written in the
+  job's order, the progress card shows the file being
+  written, and destination names are assigned serially at
+  write time against the cached listing (parallel downloads
+  never touch it; each prefetch uses its own temp folder).
+  At most 3 files are tracked (downloading or cached), so
+  the temp cache is bounded by the window. A prefetch
+  failure becomes that file's failure at its turn, counted
+  once, and the pipeline continues. Non-Photos entries and
+  Synced Moves (nothing to export) are not prefetched.
+  Pause/Cancel/unplug: no new prefetches start once the stop
+  is observed, in-flight downloads are cancelled and the
+  cache deleted at the stopping point, so Resume
+  re-downloads at most the window; a kill mid-job orphans
+  the cache, cleaned on next launch/job start and on
+  Discard. Download time profiles separately from drive
+  write time (REQ-MI-14). (Window planner unit-tested.)

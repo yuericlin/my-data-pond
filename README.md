@@ -66,7 +66,10 @@ NTFS drives do not mount on iPhone.
   resumed next time — even after quitting the app or unplugging
   the drive. Copy/Bring Back never hash (only Move verifies
   before deleting), the destination folder is listed once per
-  job, and each run's per-phase timing profile (copy, hash,
+  job, upcoming Photos originals prefetch from iCloud 3 at a
+  time into a temp cache while earlier files write to the
+  drive (so download and USB overlap), and each run's
+  per-phase timing profile (copy, prefetch download, hash,
   listing, job save, index, Photos, other) is shown in the
   finish summary and Settings > About
 - Graceful handling when the drive is unplugged

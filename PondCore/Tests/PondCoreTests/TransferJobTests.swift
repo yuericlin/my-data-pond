@@ -147,6 +147,9 @@ final class TransferJobTests: XCTestCase {
     func testREQ_MI_14_transferProfile() throws {
         var timings = PondTransferPhaseTimings()
         timings.copyWrite = 82
+        // Prefetch overlaps the wall clock (REQ-MI-15), so the
+        // accounted total can exceed the elapsed time.
+        timings.prefetchDownload = 60
         timings.hashVerify = 3
         timings.destinationListing = 1
         timings.jobSave = 2
@@ -155,7 +158,7 @@ final class TransferJobTests: XCTestCase {
         var extra = PondTransferPhaseTimings()
         extra.copyWrite = 0
         timings.add(extra)
-        XCTAssertEqual(timings.accountedSeconds, 97, accuracy: 0.001)
+        XCTAssertEqual(timings.accountedSeconds, 157, accuracy: 0.001)
 
         let profile = PondTransferProfile(
             action: .copyToDrive,
@@ -165,21 +168,38 @@ final class TransferJobTests: XCTestCase {
             bytes: 1_100_000_000,
             timings: timings)
         XCTAssertEqual(profile.elapsedSeconds, 100, accuracy: 0.001)
-        XCTAssertEqual(profile.otherSeconds, 3, accuracy: 0.001)
+        // Overlapping prefetch leaves no unaccounted remainder.
+        XCTAssertEqual(profile.otherSeconds, 0, accuracy: 0.001)
         XCTAssertEqual(profile.megabytesPerSecond, 11, accuracy: 0.001)
         XCTAssertEqual(
             profile.summaryText,
             "Last transfer: 1684 file(s), 1.1 GB, 1.7 min, 11.0 MB/s")
         XCTAssertEqual(
             profile.breakdownText,
-            "Copy 82% · Hash/verify 3% · Listing 1% · Job save 2% "
-                + "· Index 4% · Photos 5% · Other 3%")
-        XCTAssertEqual(profile.phaseRows.count, 7)
+            "Copy 82% · Prefetch 60% · Hash/verify 3% · Listing 1% "
+                + "· Job save 2% · Index 4% · Photos 5% · Other 0%")
+        XCTAssertEqual(profile.phaseRows.count, 8)
+        XCTAssertEqual(
+            profile.phaseRows[1].label, "iCloud prefetch download")
         XCTAssertEqual(profile.phaseRows.last?.label, "Other")
 
         let data = try PondTransferProfileCoding.encode(profile)
         XCTAssertEqual(PondTransferProfileCoding.decode(data), profile)
         XCTAssertNil(PondTransferProfileCoding.decode(Data("{}".utf8)))
+
+        // A profile saved before the prefetch phase existed
+        // still decodes, with prefetch at zero.
+        let oldJSON = """
+        {"version":1,"action":"copyToDrive",\
+        "startedAt":"2026-12-15T00:00:00Z",\
+        "endedAt":"2026-12-15T00:01:40Z","files":3,"bytes":1000,\
+        "timings":{"copyWrite":82,"hashVerify":3,\
+        "destinationListing":1,"jobSave":2,\
+        "indexCheckpoint":4,"photosLookup":5}}
+        """
+        let old = PondTransferProfileCoding.decode(Data(oldJSON.utf8))
+        XCTAssertEqual(old?.timings.prefetchDownload, 0)
+        XCTAssertEqual(old?.timings.copyWrite, 82)
 
         // Overlapping clocks never make Other negative.
         var over = PondTransferPhaseTimings()
@@ -190,5 +210,51 @@ final class TransferJobTests: XCTestCase {
             files: 1, bytes: 0, timings: over)
         XCTAssertEqual(overlapped.otherSeconds, 0, accuracy: 0.001)
         XCTAssertEqual(overlapped.megabytesPerSecond, 0, accuracy: 0.001)
+    }
+
+    // REQ-MI-15: the prefetch window holds at most 3 tracked
+    // files, taken in job order, skipping non-prefetchable
+    // entries and ones already downloading/cached.
+    func testREQ_MI_15_prefetchWindow() {
+        let remaining = ["a", "file1", "b", "c", "d", "e"]
+        let prefetchable: Set<String> = ["a", "b", "c", "d", "e"]
+
+        // Empty window: first 3 prefetchable in job order, the
+        // file entry is skipped over.
+        XCTAssertEqual(
+            PondPrefetchPlanner.candidates(
+                remainingIDs: remaining,
+                prefetchableIDs: prefetchable,
+                trackedIDs: []),
+            ["a", "b", "c"])
+        // One slot free: next in order only.
+        XCTAssertEqual(
+            PondPrefetchPlanner.candidates(
+                remainingIDs: remaining,
+                prefetchableIDs: prefetchable,
+                trackedIDs: ["b", "c"]),
+            ["a"])
+        // Window full: nothing new starts.
+        XCTAssertEqual(
+            PondPrefetchPlanner.candidates(
+                remainingIDs: remaining,
+                prefetchableIDs: prefetchable,
+                trackedIDs: ["a", "b", "c"]),
+            [])
+        // Nothing prefetchable (Bring Back / file sources).
+        XCTAssertEqual(
+            PondPrefetchPlanner.candidates(
+                remainingIDs: remaining,
+                prefetchableIDs: [],
+                trackedIDs: []),
+            [])
+        // Duplicates in the remaining list start once.
+        XCTAssertEqual(
+            PondPrefetchPlanner.candidates(
+                remainingIDs: ["a", "a", "b"],
+                prefetchableIDs: prefetchable,
+                trackedIDs: []),
+            ["a", "b"])
+        XCTAssertEqual(PondPrefetchPlanner.windowLimit, 3)
     }
 }
