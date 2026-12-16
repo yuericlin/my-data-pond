@@ -137,7 +137,6 @@ struct ManagedFilesView: View {
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .refreshable { await store.refresh() }
         .task { store.refreshIfNeeded() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -747,6 +746,7 @@ struct ManagedFilesView: View {
             }
         }
         .listStyle(.plain)
+        .refreshable { await store.refresh() }
     }
 
     // MARK: - Drive banners (REQ-UI-1)
