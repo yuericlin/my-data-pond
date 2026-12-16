@@ -529,6 +529,12 @@ struct ManagedFilesView: View {
                     Spacer()
                 }
                 .font(.footnote)
+                if let lastFailure = job.failureDetails.last {
+                    Text(lastFailure)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .lineLimit(3)
+                }
                 HStack(spacing: 12) {
                     Button {
                         store.pauseTransfer()
