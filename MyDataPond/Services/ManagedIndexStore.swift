@@ -72,6 +72,11 @@ struct PickedSource: Codable, Equatable, Sendable, Identifiable {
 struct TransferProgressState {
     var job: PondTransferJob
     var currentEntry: PondManagedEntry?
+    /// REQ-MI-15: the current file's original is being fetched
+    /// from iCloud (writer waiting on its download).
+    var currentFetchingFromiCloud = false
+    /// REQ-MI-15: upcoming originals downloading from iCloud now.
+    var prefetchingCount = 0
     var rate = PondTransferRate()
     var pauseRequested = false
     var cancelRequested = false
@@ -174,6 +179,15 @@ private final class PhotoPrefetcher {
                 return outcome
             }
         }
+    }
+
+    /// Downloads still in flight (tracked, not finished).
+    var inFlightCount: Int {
+        tasks.keys.filter { finished[$0] == nil }.count
+    }
+
+    func isInFlight(entryID: String) -> Bool {
+        tasks[entryID] != nil && finished[entryID] == nil
     }
 
     private func record(entryID: String, outcome: PrefetchOutcome) {
@@ -693,6 +707,8 @@ final class ManagedIndexStore: ObservableObject {
         var rate = PondTransferRate()
         var lastPublish = Date.distantPast
         var currentShown: PondManagedEntry?
+        var currentFetching = false
+        var prefetchingCount = 0
 
         // Working copy + ID index: per-file lookup and mutation
         // are O(1), and the published list is only replaced at
@@ -737,6 +753,8 @@ final class ManagedIndexStore: ObservableObject {
                 active.job = job
                 active.rate = rate
                 active.currentEntry = currentShown
+                active.currentFetchingFromiCloud = currentFetching
+                active.prefetchingCount = prefetchingCount
                 activeTransfer = active
             }
         }
@@ -845,13 +863,21 @@ final class ManagedIndexStore: ObservableObject {
             // one being written next — not the ones downloading
             // behind it.
             currentShown = entry
-            publishProgress()
             let started = Date()
             prefetcher.refill(
                 remainingIDs: job.remaining.map { $0.entryID },
                 prefetchableIDs: prefetchableIDs,
                 assetIDs: prefetchAssetIDs)
+            // REQ-MI-15: show iCloud fetching in the progress
+            // card — current file waiting on its download, and
+            // how many upcoming originals are downloading.
+            currentFetching = prefetcher.isInFlight(entryID: entry.id)
+            prefetchingCount = prefetcher.inFlightCount
+            publishProgress(force: true)
             let prefetched = await prefetcher.take(entryID: entry.id)
+            currentFetching = false
+            prefetchingCount = prefetcher.inFlightCount
+            publishProgress(force: true)
             if let prefetched {
                 timings.add(prefetched.timings)
             }

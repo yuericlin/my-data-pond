@@ -340,6 +340,18 @@ struct ManagedFilesView: View {
                         Spacer()
                     }
                 }
+                if active.currentFetchingFromiCloud
+                    || active.prefetchingCount > 0 {
+                    // REQ-MI-15: originals fetching from iCloud —
+                    // why a session can be slow.
+                    Label(
+                        active.currentFetchingFromiCloud
+                            ? "Fetching from iCloud…"
+                            : "Fetching \(active.prefetchingCount) upcoming from iCloud",
+                        systemImage: "icloud.and.arrow.down")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 HStack(spacing: 12) {
                     if let rate = active.rate.bytesPerSecond {
                         Text("\(PondFormat.byteSize(Int64(rate)))/s")

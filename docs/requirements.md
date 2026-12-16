@@ -389,7 +389,11 @@ authorization answer and the library is read through PhotoKit.
   re-downloads at most the window; a kill mid-job orphans
   the cache, cleaned on next launch/job start and on
   Discard. Download time profiles separately from drive
-  write time (REQ-MI-14). (Window planner unit-tested.)
+  write time (REQ-MI-14). The progress card shows iCloud
+  fetching live: "Fetching from iCloud…" while the current
+  file waits on its download, else "Fetching N upcoming from
+  iCloud" while prefetches are in flight. (Window planner
+  unit-tested.)
 - **REQ-MI-16** Statistics: Settings has a **Statistics**
   section **before About** showing the **previous session**
   (REQ-MI-14 profile: files, bytes, duration, MB/s, phase
