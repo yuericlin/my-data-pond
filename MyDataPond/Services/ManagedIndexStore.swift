@@ -1757,7 +1757,8 @@ extension ManagedIndexStore {
                 }
             })
         for source in input.localSources {
-            scannedLocal += scanPickedLocal(source)
+            scannedLocal += scanPickedLocal(
+                source, onProgress: input.onProgress)
         }
         // REQ-MI-10: Photos assets are indexed in place.
         scannedLocal += input.photosFiles
@@ -1776,7 +1777,10 @@ extension ManagedIndexStore {
                     }
                 })
             for source in input.remoteSources {
-                scannedRemote += scanPickedRemote(source, driveRoot: driveRoot, driveName: input.driveName)
+                scannedRemote += scanPickedRemote(
+                    source, driveRoot: driveRoot,
+                    driveName: input.driveName,
+                    onProgress: input.onProgress)
             }
             scannedRemote = dedupe(scannedRemote)
         }
@@ -1847,6 +1851,7 @@ extension ManagedIndexStore {
             .isDirectoryKey, .fileSizeKey,
             .creationDateKey, .contentModificationDateKey, .contentAccessDateKey,
         ]
+        onProgress?(0, rootName)
         guard let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: keys,
@@ -1884,7 +1889,10 @@ extension ManagedIndexStore {
         return results
     }
 
-    fileprivate nonisolated static func scanPickedLocal(_ source: PickedSource) -> [PondScannedFile] {
+    fileprivate nonisolated static func scanPickedLocal(
+        _ source: PickedSource,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) -> [PondScannedFile] {
         guard let bookmark = source.bookmark else { return [] }
         var isStale = false
         guard let root = try? URL(
@@ -1901,7 +1909,12 @@ extension ManagedIndexStore {
             return scanFolder(
                 root: root, side: .local,
                 kind: .pickedFolder, sourceID: source.id,
-                rootName: source.displayName, relativeBase: nil)
+                rootName: source.displayName, relativeBase: nil,
+                onProgress: onProgress.map { report in
+                    { count, folder in
+                        report("Scanning folders… \(count) files · \(folder)")
+                    }
+                })
         }
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         let values = try? root.resourceValues(forKeys: [
@@ -1918,7 +1931,8 @@ extension ManagedIndexStore {
     fileprivate nonisolated static func scanPickedRemote(
         _ source: PickedSource,
         driveRoot: URL,
-        driveName: String
+        driveName: String,
+        onProgress: (@Sendable (String) -> Void)? = nil
     ) -> [PondScannedFile] {
         guard let relative = source.relativePath else { return [] }
         let root = driveRoot.appendingPathComponent(relative)
@@ -1926,7 +1940,12 @@ extension ManagedIndexStore {
             return scanFolder(
                 root: root, side: .remote,
                 kind: .pickedFolder, sourceID: source.id,
-                rootName: driveName, relativeBase: relative)
+                rootName: driveName, relativeBase: relative,
+                onProgress: onProgress.map { report in
+                    { count, folder in
+                        report("Scanning drive… \(count) files · \(folder)")
+                    }
+                })
         }
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         let values = try? root.resourceValues(forKeys: [
