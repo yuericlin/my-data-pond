@@ -850,7 +850,7 @@ final class ManagedIndexStore: ObservableObject {
                 guard entry.local?.kind == .photos,
                       let assetID = entry.local?.sourceID,
                       !(job.action == .moveToDrive
-                        && entry.status == .synced)
+                        && (entry.status == .synced || entry.status == .syncedICloud))
                 else { continue }
                 prefetchAssetIDs[entry.id] = assetID
             }
@@ -1201,7 +1201,7 @@ final class ManagedIndexStore: ObservableObject {
             return (.failure("That item is no longer in Photos."), timings)
         }
         do {
-            if action == .moveToDrive && entry.status == .synced {
+            if action == .moveToDrive && (entry.status == .synced || entry.status == .syncedICloud) {
                 guard let remote = entry.remote else {
                     throw PondError.message("No copy on the drive.")
                 }
@@ -2136,7 +2136,7 @@ extension ManagedIndexStore {
             // Synced Move: the drive copy already exists. Hash
             // the local source once and verify the drive copy
             // against it before deleting the local copy.
-            if input.action == .moveToDrive && entry.status == .synced {
+            if input.action == .moveToDrive && (entry.status == .synced || entry.status == .syncedICloud) {
                 let (remoteURL, remoteAccessing) = try sourceURL(
                     for: entry, action: .bringBack, input: input)
                 defer {

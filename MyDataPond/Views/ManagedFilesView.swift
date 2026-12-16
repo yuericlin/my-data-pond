@@ -360,13 +360,15 @@ struct ManagedFilesView: View {
     private var capacityLine: some View {
         VStack(alignment: .leading, spacing: 8) {
             capacityRow(
-                icon: "iphone", name: "iPhone",
+                icon: "iphone",
+                name: "iPhone · \(store.entries.filter(\.localPresent).count) files",
                 total: driveStore.localCapacity.total,
                 free: driveStore.localCapacity.free,
                 managed: PondManagedIndex.managedLocalBytes(store.entries))
             if let info = store.connectedInfo {
                 capacityRow(
-                    icon: "externaldrive", name: info.name,
+                    icon: "externaldrive",
+                    name: "\(info.name) · \(store.entries.filter(\.remotePresent).count) files",
                     total: info.totalCapacity,
                     free: info.freeCapacity,
                     managed: info.isManaged
@@ -910,6 +912,7 @@ struct ManagedFilesView: View {
         case .remote: return .orange
         case .missing: return .red
         case .iCloud: return .purple
+        case .syncedICloud: return .teal
         }
     }
 

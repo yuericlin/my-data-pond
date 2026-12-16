@@ -83,14 +83,16 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
     /// Local copy whose original must download from iCloud
     /// (filter/count pseudo-status; entry.status stays local).
     case iCloud
+    case syncedICloud
 
     public var label: String {
         switch self {
         case .local: return "Local Offline"
-        case .remote: return "Remote"
-        case .synced: return "Synced"
+        case .remote: return "Drive"
+        case .synced: return "Synced Offline"
         case .missing: return "Missing"
         case .iCloud: return "Local iCloud"
+        case .syncedICloud: return "Synced iCloud"
         }
     }
 
@@ -101,7 +103,8 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
         case .local: return 1
         case .remote: return 2
         case .iCloud: return 3
-        case .missing: return 3
+        case .syncedICloud: return 1
+        case .missing: return 4
         }
     }
 }
@@ -175,7 +178,8 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     /// REQ-MI-3: derived from which copies the last scan found.
     public var status: PondManagedStatus {
         switch (localPresent, remotePresent) {
-        case (true, true): return .synced
+        case (true, true):
+            return needsDownload == true ? .syncedICloud : .synced
         case (true, false):
             return needsDownload == true ? .iCloud : .local
         case (false, true): return .remote
