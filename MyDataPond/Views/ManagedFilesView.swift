@@ -33,6 +33,8 @@ struct ManagedFilesView: View {
     /// the sort/search changes while confirming.
     @State private var pendingMoveOrderIDs: [String] = []
     @State private var pendingDeleteIDs: Set<String>?
+    @State private var pullHoldTask: Task<Void, Never>?
+    @ScaledMetric private var pullThreshold: CGFloat = 220
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
@@ -145,8 +147,8 @@ struct ManagedFilesView: View {
         .task { store.refreshIfNeeded() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                // No rescan on return; only drive presence.
                 driveStore.recheck()
-                Task { await store.refresh() }
             }
         }
         .onChange(of: searchText) { _, _ in
@@ -747,6 +749,14 @@ struct ManagedFilesView: View {
 
     private var list: some View {
         List {
+            Color.clear
+                .frame(height: 1)
+                .listRowSeparator(.hidden)
+                .background(GeometryReader { geo in
+                    Color.clear.preference(
+                        key: PullOffsetKey.self,
+                        value: geo.frame(in: .global).minY)
+                })
             resumeBanner
             photosBanner
 
@@ -782,7 +792,24 @@ struct ManagedFilesView: View {
             }
         }
         .listStyle(.plain)
-        .refreshable { await store.refresh() }
+        .onPreferenceChange(PullOffsetKey.self) { offset in
+            // Long pull: hold pulled down 1 second to refresh.
+            if offset > pullThreshold {
+                if pullHoldTask == nil {
+                    pullHoldTask = Task {
+                        try? await Task.sleep(
+                            nanoseconds: 1_000_000_000)
+                        if !Task.isCancelled {
+                            await store.refresh()
+                        }
+                        pullHoldTask = nil
+                    }
+                }
+            } else {
+                pullHoldTask?.cancel()
+                pullHoldTask = nil
+            }
+        }
     }
 
     // MARK: - Drive banners (REQ-UI-1)
@@ -1537,5 +1564,13 @@ private struct ManagedFilterSheet: View {
         case .status: filter.statuses = []
         case .location: filter.locations = []
         }
+    }
+}
+
+
+private struct PullOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
