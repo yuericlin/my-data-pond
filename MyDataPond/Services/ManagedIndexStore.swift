@@ -1499,7 +1499,7 @@ final class ManagedIndexStore: ObservableObject {
     /// local copy, drive copy, or both (Synced). Photos assets
     /// delete in one PhotoKit request. Entries with no copies
     /// left are removed; indexes are rewritten split by side.
-    func deleteSelected(selectedIDs: Set<String>) async {
+    func deleteSelected(selectedIDs: Set<String>, iPhoneOnly: Bool) async {
         guard !isBusy else { return }
         let targets = entries.filter {
             selectedIDs.contains($0.id)
@@ -1526,7 +1526,9 @@ final class ManagedIndexStore: ObservableObject {
         for target in targets {
             guard let index = working.firstIndex(
                 where: { $0.id == target.id }) else { continue }
-            for side in [PondManagedSide.local, .remote] {
+            for side in iPhoneOnly
+                ? [PondManagedSide.local]
+                : [PondManagedSide.local, .remote] {
                 guard let location = target.location(on: side),
                       location.present else { continue }
                 if location.kind == .photos {

@@ -214,14 +214,25 @@ struct ManagedFilesView: View {
                 set: { if !$0 { pendingDeleteIDs = nil } }),
             titleVisibility: .visible
         ) {
-            Button(
-                "Delete \(pendingDeleteIDs?.count ?? 0) File(s)",
-                role: .destructive
-            ) {
+            Button("Delete iPhone Only", role: .destructive) {
                 if let pendingDeleteIDs {
                     let ids = pendingDeleteIDs
                     selectedIDs = []
-                    Task { await store.deleteSelected(selectedIDs: ids) }
+                    Task {
+                        await store.deleteSelected(
+                            selectedIDs: ids, iPhoneOnly: true)
+                    }
+                }
+                pendingDeleteIDs = nil
+            }
+            Button("Delete Both", role: .destructive) {
+                if let pendingDeleteIDs {
+                    let ids = pendingDeleteIDs
+                    selectedIDs = []
+                    Task {
+                        await store.deleteSelected(
+                            selectedIDs: ids, iPhoneOnly: false)
+                    }
                 }
                 pendingDeleteIDs = nil
             }
@@ -229,7 +240,7 @@ struct ManagedFilesView: View {
                 pendingDeleteIDs = nil
             }
         } message: {
-            Text("Whichever copies exist will be deleted — on this iPhone, on the drive, or both. This cannot be undone.")
+            Text("\(pendingDeleteIDs?.count ?? 0) file(s) selected. This cannot be undone.")
         }
     }
 
