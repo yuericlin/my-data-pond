@@ -97,6 +97,9 @@ struct ManagedFilesView: View {
         VStack(spacing: 0) {
             searchField
             capacityLine
+            driveBanner
+                .padding(.horizontal)
+                .padding(.top, 4)
             sortBar
             countLine
             if !selectedIDs.isEmpty {
@@ -353,6 +356,20 @@ struct ManagedFilesView: View {
                 }
                 .font(.footnote)
                 CapacityBar(segments: segments)
+                HStack(spacing: 12) {
+                    legendDot(
+                        CapacityBar.managedColor,
+                        "Managed \(PondFormat.byteSize(segments.managedBytes))")
+                    legendDot(
+                        CapacityBar.otherColor,
+                        "Other \(PondFormat.byteSize(segments.otherBytes))")
+                    legendDot(
+                        CapacityBar.freeColor,
+                        "Free \(PondFormat.byteSize(segments.freeBytes))")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
@@ -360,6 +377,15 @@ struct ManagedFilesView: View {
         }
     }
 
+
+    private func legendDot(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: countDotSize, height: countDotSize)
+            Text(text)
+        }
+    }
 
     /// Total + showing + status breakdown counts, always
     /// visible (not only during selection).
@@ -629,7 +655,6 @@ struct ManagedFilesView: View {
         List {
             resumeBanner
             photosBanner
-            driveBanner
 
             if page.total == 0 && !store.isBusy {
                 Text(searchText.isEmpty && columnFilter.isEmpty
