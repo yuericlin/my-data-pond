@@ -117,7 +117,7 @@ struct ManagedFilesView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .disabled(store.isBusy)
-                .accessibilityLabel("Refresh index")
+                .accessibilityLabel("Refresh")
             }
         }
         .overlay {
@@ -602,7 +602,7 @@ struct ManagedFilesView: View {
                     .buttonStyle(.borderedProminent)
             }
         case .connected(let info) where !info.isManaged:
-            Label("This drive is not managed yet. Use Manage Drive in settings (gear, top left) to copy or move files to it and keep its index.",
+            Label("This drive is not managed yet. Use Manage Drive in settings (gear, top left) to copy or move files to it.",
                   systemImage: "externaldrive")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -635,7 +635,7 @@ struct ManagedFilesView: View {
             switch store.photosAuthorization {
             case .notDetermined:
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Photos is a managed source, but MyDataPond does not have access yet. Allow access to index your photos and videos here.",
+                    Label("MyDataPond does not have Photos access yet. Allow access to show your photos and videos here.",
                           systemImage: "photo.on.rectangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -646,7 +646,7 @@ struct ManagedFilesView: View {
                 }
             case .denied, .restricted:
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Photos access is denied, so Photos items cannot be indexed. Allow it in Settings, or turn Photos off in Managed Files settings.",
+                    Label("Photos access is denied, so photos cannot be shown here. Allow it in Settings, or turn Photos off in Managed Files settings.",
                           systemImage: "photo.on.rectangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -658,7 +658,7 @@ struct ManagedFilesView: View {
                     .buttonStyle(.bordered)
                 }
             case .limited:
-                Label("Limited Photos access — only the photos you selected are indexed.",
+                Label("Limited Photos access — only the photos you selected are shown.",
                       systemImage: "photo.on.rectangle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -827,7 +827,7 @@ struct ManagedFilesView: View {
     private var alertMessage: String {
         switch activeAlert {
         case .managePrompt:
-            return "Creates a hidden .my-data-pond folder on the drive so My Data Pond recognizes and manages it. Your files are not changed."
+            return "My Data Pond will recognize this drive and manage files on it. Your files are not changed."
         case .connectError: return connectErrorMessage ?? ""
         case .summary: return store.summaryMessage ?? ""
         case .error: return store.errorMessage ?? ""

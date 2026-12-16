@@ -13,6 +13,7 @@ import PondCore
 /// Toggling off or removing a source stops managing it; files are
 /// not deleted.
 struct ManagedSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: ManagedIndexStore
     @EnvironmentObject private var driveStore: DriveStore
 
@@ -72,7 +73,7 @@ struct ManagedSettingsView: View {
                         }
                         addButtons(side: .remote)
                     } else {
-                        Label("\(info.name) is not managed yet. Use Manage Drive above to index it and copy or move files to it.",
+                        Label("\(info.name) is not managed yet. Use Manage Drive above to copy or move files to it.",
                               systemImage: "externaldrive")
                             .foregroundStyle(.secondary)
                     }
@@ -80,7 +81,7 @@ struct ManagedSettingsView: View {
             } header: {
                 Text("USB Drive")
             } footer: {
-                Text("Only the connected drive is shown. Its index lives in the hidden .my-data-pond folder; picked files stay in their original place on the drive. Turning a pick off stops managing it without deleting anything. Forget This Drive only clears the remembered connection.")
+                Text("Turning off or removing a pick stops managing it. Nothing is deleted.")
             }
 
             Section {
@@ -95,7 +96,7 @@ struct ManagedSettingsView: View {
             } header: {
                 Text("iPhone")
             } footer: {
-                Text("Photos and picked folders/files are indexed in place — they are not copied into MyDataPond. Turning a source off or removing a pick stops managing it; nothing is deleted, and files already on the drive become Remote. Turning it back on rescans it.")
+                Text("Turning off or removing a pick stops managing it. Nothing is deleted.")
             }
 
             // REQ-MI-16: previous session + all-time statistics,
@@ -151,6 +152,12 @@ struct ManagedSettingsView: View {
         }
         .navigationTitle("Managed Folders & Files")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }
+            }
+        }
         .sheet(item: $picker) { kind in
             if kind == .connectDrive {
                 FolderPicker { url in
@@ -417,11 +424,11 @@ struct ManagedSettingsView: View {
         }
         switch store.photosAuthorization {
         case .authorized:
-            return "All photos and videos, indexed in place"
+            return "All photos and videos"
         case .limited:
-            return "Limited access — only the photos you selected are indexed"
+            return "Limited access — only the photos you selected"
         case .notDetermined:
-            return "Allow Photos access in Managed Files to index your library"
+            return "Allow Photos access to show your library here"
         case .denied, .restricted:
             return "Access denied — allow it in Settings > Privacy & Security > Photos"
         @unknown default:
