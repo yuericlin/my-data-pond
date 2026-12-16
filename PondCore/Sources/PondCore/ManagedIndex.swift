@@ -86,11 +86,11 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
 
     public var label: String {
         switch self {
-        case .local: return "Local"
+        case .local: return "Local Offline"
         case .remote: return "Remote"
         case .synced: return "Synced"
         case .missing: return "Missing"
-        case .iCloud: return "iCloud"
+        case .iCloud: return "Local iCloud"
         }
     }
 
@@ -176,7 +176,8 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     public var status: PondManagedStatus {
         switch (localPresent, remotePresent) {
         case (true, true): return .synced
-        case (true, false): return .local
+        case (true, false):
+            return needsDownload == true ? .iCloud : .local
         case (false, true): return .remote
         case (false, false): return .missing
         }
@@ -189,7 +190,7 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     ///   only) — ending Remote. Remote/Missing cannot move.
     /// - Bring Back from Drive: Remote only (drive copy stays,
     ///   becomes Synced).
-    public var canCopyToDrive: Bool { status == .local }
+    public var canCopyToDrive: Bool { status == .local || status == .iCloud }
     public var canMoveToDrive: Bool { localPresent }
     public var canBringBack: Bool { status == .remote }
 
@@ -379,11 +380,7 @@ public struct PondManagedFilter: Equatable, Sendable {
             if createdFrom != nil && created < lower { return false }
             if createdTo != nil && created > upper { return false }
         }
-        if !statuses.isEmpty
-            && !statuses.contains(entry.status)
-            && !(statuses.contains(.iCloud)
-                 && entry.needsDownload == true
-                 && entry.localPresent && !entry.remotePresent) {
+        if !statuses.isEmpty && !statuses.contains(entry.status) {
             return false
         }
         if !locations.isEmpty

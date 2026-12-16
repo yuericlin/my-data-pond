@@ -451,7 +451,7 @@ struct ManagedFilesView: View {
                             .frame(
                                 width: countDotSize,
                                 height: countDotSize)
-                        Text("\(status.label) \(status == .iCloud ? visible.filter { $0.needsDownload == true && $0.localPresent && !$0.remotePresent }.count : counts[status] ?? 0)")
+                        Text("\(status.label) \(counts[status] ?? 0)")
                             .monospacedDigit()
                     }
                 }
@@ -1396,13 +1396,7 @@ private struct ManagedFilterSheet: View {
                 title: "Status",
                 options: PondManagedStatus.allCases.filter { $0 != .missing }.map { status in
                     (label: status.label,
-                     count: status == .iCloud
-                        ? entries.filter {
-                            $0.needsDownload == true
-                                && $0.localPresent
-                                && !$0.remotePresent
-                        }.count
-                        : entries.filter { $0.status == status }.count)
+                     count: entries.filter { $0.status == status }.count)
                 },
                 isSelected: { label in
                     PondManagedStatus.allCases.first { $0.label == label }
