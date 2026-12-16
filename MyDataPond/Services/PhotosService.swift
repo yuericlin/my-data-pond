@@ -93,7 +93,7 @@ enum PhotosService {
     /// thumbnails or file data; with limited access this is only the
     /// assets the user selected. Call only when authorized/limited.
     static func managedPhotoMetadata(
-        onProgress: (@Sendable (Int) -> Void)? = nil
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
     ) -> [ManagedPhotoMetadata] {
         let fetched = PHAsset.fetchAssets(with: mediaOptions())
         var result: [ManagedPhotoMetadata] = []
@@ -110,7 +110,7 @@ enum PhotosService {
                 size = value.int64Value
             }
             if result.count % 100 == 0 {
-                onProgress?(result.count)
+                onProgress?(result.count, fetched.count)
             }
             result.append(ManagedPhotoMetadata(
                 localIdentifier: asset.localIdentifier,

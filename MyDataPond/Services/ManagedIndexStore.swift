@@ -429,10 +429,10 @@ final class ManagedIndexStore: ObservableObject {
         if managePhotos,
            photosAuthorization == .authorized || photosAuthorization == .limited {
             let metadata = await Task.detached(priority: .userInitiated) { [weak self] in
-                PhotosService.managedPhotoMetadata { count in
+                PhotosService.managedPhotoMetadata { count, total in
                     Task { @MainActor in
                         self?.activityMessage =
-                            "Scanning Photos… \(count)"
+                            "Scanning Photos… \(count) of \(total)"
                     }
                 }
             }.value
