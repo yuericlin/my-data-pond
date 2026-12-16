@@ -1022,8 +1022,14 @@ final class ManagedIndexStore: ObservableObject {
     ) -> URL? {
         switch action {
         case .copyToDrive, .moveToDrive:
+            // Archive by date: MyDataPond/YYYY-MM-DD/
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd"
+            formatter.locale = Locale(identifier: "en_US_POSIX")
             return connectedInfo?.root
                 .appendingPathComponent("MyDataPond", isDirectory: true)
+                .appendingPathComponent(
+                    formatter.string(from: Date()), isDirectory: true)
         case .bringBack:
             return driveStore.localRoot
         }
@@ -1236,7 +1242,7 @@ final class ManagedIndexStore: ObservableObject {
                Int64(existingSize) == entry.size {
                 let location = PondManagedLocation(
                     kind: .managedFolder, rootName: "MyDataPond",
-                    relativePath: entry.name)
+                    relativePath: "\(destinationFolder.lastPathComponent)/\(entry.name)")
                 if action == .moveToDrive {
                     return (
                         .success(
@@ -1299,7 +1305,7 @@ final class ManagedIndexStore: ObservableObject {
                 .appendingPathComponent(primaryName)
             let location = PondManagedLocation(
                 kind: .managedFolder, rootName: "MyDataPond",
-                relativePath: primaryName)
+                relativePath: "\(destinationFolder.lastPathComponent)/\(primaryName)")
             guard action == .moveToDrive else {
                 return (
                     .success(
@@ -2268,7 +2274,7 @@ extension ManagedIndexStore {
                Int64(existingSize) == entry.size {
                 let location = PondManagedLocation(
                     kind: .managedFolder, rootName: "MyDataPond",
-                    relativePath: entry.name)
+                    relativePath: "\(destinationFolder.lastPathComponent)/\(entry.name)")
                 guard input.action == .moveToDrive else {
                     return (
                         .success(TransferSuccess(
@@ -2302,7 +2308,9 @@ extension ManagedIndexStore {
             let destination = destinationFolder.appendingPathComponent(unique)
             let location = PondManagedLocation(
                 kind: .managedFolder, rootName: "MyDataPond",
-                relativePath: unique)
+                relativePath: input.action == .bringBack
+                    ? unique
+                    : "\(destinationFolder.lastPathComponent)/\(unique)")
 
             // Move hashes the local source once, before copying,
             // so the drive copy can be verified against it.
