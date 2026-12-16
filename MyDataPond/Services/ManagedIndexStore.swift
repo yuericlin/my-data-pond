@@ -1495,6 +1495,73 @@ final class ManagedIndexStore: ObservableObject {
     /// URL to preview an entry's present copy (local preferred), plus
     /// a security-scoped URL the caller must stop accessing when the
     /// preview closes (picked local files only).
+    /// Delete whichever copies exist for the selected entries:
+    /// local copy, drive copy, or both (Synced). Photos assets
+    /// delete in one PhotoKit request. Entries with no copies
+    /// left are removed; indexes are rewritten split by side.
+    func deleteSelected(selectedIDs: Set<String>) async {
+        guard !isBusy else { return }
+        let targets = entries.filter {
+            selectedIDs.contains($0.id)
+                && ($0.localPresent || $0.remotePresent)
+        }
+        guard !targets.isEmpty else { return }
+        isBusy = true
+        var working = entries
+        var failures = 0
+
+        // Photos assets first, one system confirmation.
+        let photoIDs = targets.compactMap { entry -> String? in
+            guard entry.localPresent,
+                  entry.local?.kind == .photos
+            else { return nil }
+            return entry.local?.sourceID
+        }
+        var photosDeleted = true
+        if !photoIDs.isEmpty {
+            photosDeleted = await PhotosService.deleteAssets(
+                localIdentifiers: photoIDs)
+        }
+
+        for target in targets {
+            guard let index = working.firstIndex(
+                where: { $0.id == target.id }) else { continue }
+            for side in [PondManagedSide.local, .remote] {
+                guard let location = target.location(on: side),
+                      location.present else { continue }
+                if location.kind == .photos {
+                    if photosDeleted {
+                        working[index].setLocation(nil, on: side)
+                    } else {
+                        failures += 1
+                    }
+                    continue
+                }
+                guard let resolved = resolve(
+                    location: location, side: side) else {
+                    failures += 1
+                    continue
+                }
+                do {
+                    try FileManager.default.removeItem(at: resolved.url)
+                    working[index].setLocation(nil, on: side)
+                } catch {
+                    failures += 1
+                }
+                resolved.accessing?.stopAccessingSecurityScopedResource()
+            }
+        }
+        working.removeAll {
+            $0.local == nil && $0.remote == nil
+        }
+        entries = working
+        await persistIndexes(snapshot: working)
+        isBusy = false
+        if failures > 0 {
+            errorMessage = "Could not delete \(failures) file(s)."
+        }
+    }
+
     func previewTarget(for entry: PondManagedEntry) -> (url: URL, accessing: URL?)? {
         if entry.localPresent, let location = entry.local {
             return resolve(location: location, side: .local)

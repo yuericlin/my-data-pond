@@ -32,6 +32,7 @@ struct ManagedFilesView: View {
     /// the job processes files in the order shown then even if
     /// the sort/search changes while confirming.
     @State private var pendingMoveOrderIDs: [String] = []
+    @State private var pendingDeleteIDs: Set<String>?
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
@@ -205,6 +206,30 @@ struct ManagedFilesView: View {
             }
         } message: {
             Text("\(pendingMoveCount) file(s) will be removed from this iPhone. They will remain on the drive, and you can bring them back later.")
+        }
+        .confirmationDialog(
+            "Delete?",
+            isPresented: Binding(
+                get: { pendingDeleteIDs != nil },
+                set: { if !$0 { pendingDeleteIDs = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(
+                "Delete \(pendingDeleteIDs?.count ?? 0) File(s)",
+                role: .destructive
+            ) {
+                if let pendingDeleteIDs {
+                    let ids = pendingDeleteIDs
+                    selectedIDs = []
+                    Task { await store.deleteSelected(selectedIDs: ids) }
+                }
+                pendingDeleteIDs = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingDeleteIDs = nil
+            }
+        } message: {
+            Text("Whichever copies exist will be deleted — on this iPhone, on the drive, or both. This cannot be undone.")
         }
     }
 
@@ -609,23 +634,43 @@ struct ManagedFilesView: View {
             .padding(4)
             .background(Color.secondary.opacity(0.15), in: Capsule())
 
-            Button {
-                let orderIDs = listOrderIDs
-                Task {
-                    await store.bringBack(
-                        selectedIDs: selectedIDs, orderedIDs: orderIDs)
+            HStack(spacing: 8) {
+                Button {
+                    let orderIDs = listOrderIDs
+                    Task {
+                        await store.bringBack(
+                            selectedIDs: selectedIDs, orderedIDs: orderIDs)
+                    }
+                } label: {
+                    actionLabel(
+                        from: "iphone", to: "externaldrive",
+                        title: "Bring Back", arrow: "arrow.left")
                 }
-            } label: {
-                actionLabel(
-                    from: "externaldrive", to: "iphone",
-                    title: "Bring Back")
+                .buttonStyle(.plain)
+                .padding(4)
+                .background(Color.secondary.opacity(0.15), in: Capsule())
+                .disabled(bringBackCount == 0 || store.isBusy || !store.isDriveConnected)
+                .opacity(bringBackCount == 0 || store.isBusy || !store.isDriveConnected ? 0.4 : 1)
+                .accessibilityLabel("Bring Back from Drive \(bringBackCount)")
+
+                Button(role: .destructive) {
+                    pendingDeleteIDs = selectedIDs
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash")
+                        Text("Delete")
+                            .fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+                .padding(4)
+                .background(Color.red.opacity(0.15), in: Capsule())
+                .disabled(store.isBusy)
+                .accessibilityLabel("Delete \(selectedIDs.count)")
             }
-            .buttonStyle(.plain)
-            .padding(4)
-            .background(Color.secondary.opacity(0.15), in: Capsule())
-            .disabled(bringBackCount == 0 || store.isBusy || !store.isDriveConnected)
-            .opacity(bringBackCount == 0 || store.isBusy || !store.isDriveConnected ? 0.4 : 1)
-            .accessibilityLabel("Bring Back from Drive \(bringBackCount)")
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -638,11 +683,11 @@ struct ManagedFilesView: View {
     /// eligible count).
     private func actionLabel(
         from source: String, to destination: String,
-        title: String
+        title: String, arrow: String = "arrow.right"
     ) -> some View {
         HStack(spacing: 6) {
             Image(systemName: source)
-            Image(systemName: "arrow.right")
+            Image(systemName: arrow)
                 .font(.caption)
             Image(systemName: destination)
             Text(title)
