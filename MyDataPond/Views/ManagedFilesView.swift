@@ -33,8 +33,6 @@ struct ManagedFilesView: View {
     /// the sort/search changes while confirming.
     @State private var pendingMoveOrderIDs: [String] = []
     @State private var pendingDeleteIDs: Set<String>?
-    @State private var pullHoldTask: Task<Void, Never>?
-    @ScaledMetric private var pullThreshold: CGFloat = 220
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
@@ -793,24 +791,6 @@ struct ManagedFilesView: View {
             }
         }
         .listStyle(.plain)
-        .onPreferenceChange(PullOffsetKey.self) { offset in
-            // Long pull: hold pulled down 1 second to refresh.
-            if offset > pullThreshold {
-                if pullHoldTask == nil {
-                    pullHoldTask = Task {
-                        try? await Task.sleep(
-                            nanoseconds: 1_000_000_000)
-                        if !Task.isCancelled {
-                            await store.refresh()
-                        }
-                        pullHoldTask = nil
-                    }
-                }
-            } else {
-                pullHoldTask?.cancel()
-                pullHoldTask = nil
-            }
-        }
     }
 
     // MARK: - Drive banners (REQ-UI-1)
@@ -1569,9 +1549,3 @@ private struct ManagedFilterSheet: View {
 }
 
 
-private struct PullOffsetKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
