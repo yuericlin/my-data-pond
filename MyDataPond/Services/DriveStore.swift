@@ -58,6 +58,21 @@ final class DriveStore: ObservableObject {
         return root
     }
 
+    /// iPhone internal storage capacity (total, free).
+    var localCapacity: (total: Int64, free: Int64) {
+        let values = try? localRoot.resourceValues(forKeys: [
+            .volumeTotalCapacityKey,
+            .volumeAvailableCapacityKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+        ])
+        let total = Int64(values?.volumeTotalCapacity ?? 0)
+        let free = PondFormat.freeCapacity(candidates: [
+            values?.volumeAvailableCapacity.map(Int64.init),
+            values?.volumeAvailableCapacityForImportantUsage,
+        ])
+        return (total, free)
+    }
+
     // MARK: - Connect / forget
 
     /// Called with the folder URL the user picked. Throws a user-readable

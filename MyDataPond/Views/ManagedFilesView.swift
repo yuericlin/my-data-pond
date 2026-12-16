@@ -315,17 +315,37 @@ struct ManagedFilesView: View {
     /// connected (the banner covers that state).
     @ViewBuilder
     private var capacityLine: some View {
-        if let info = store.connectedInfo,
-           let segments = PondFormat.capacitySegments(
-               total: info.totalCapacity,
-               free: info.freeCapacity,
-               managed: info.isManaged
-                   ? PondManagedIndex.managedRemoteBytes(store.entries)
-                   : 0) {
+        VStack(alignment: .leading, spacing: 8) {
+            capacityRow(
+                icon: "iphone", name: "iPhone",
+                total: driveStore.localCapacity.total,
+                free: driveStore.localCapacity.free,
+                managed: PondManagedIndex.managedLocalBytes(store.entries))
+            if let info = store.connectedInfo {
+                capacityRow(
+                    icon: "externaldrive", name: info.name,
+                    total: info.totalCapacity,
+                    free: info.freeCapacity,
+                    managed: info.isManaged
+                        ? PondManagedIndex.managedRemoteBytes(store.entries)
+                        : 0)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private func capacityRow(
+        icon: String, name: String,
+        total: Int64, free: Int64, managed: Int64
+    ) -> some View {
+        if let segments = PondFormat.capacitySegments(
+            total: total, free: free, managed: managed) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Image(systemName: "externaldrive")
-                    Text(info.name)
+                    Image(systemName: icon)
+                    Text(name)
                         .fontWeight(.semibold)
                     Spacer()
                     Text("\(PondFormat.byteSize(segments.freeBytes)) free of \(PondFormat.byteSize(segments.totalBytes))")
@@ -334,11 +354,9 @@ struct ManagedFilesView: View {
                 .font(.footnote)
                 CapacityBar(segments: segments)
             }
-            .padding(.horizontal)
-            .padding(.top, 8)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
-                "\(info.name) storage: \(PondFormat.byteSize(segments.usedBytes)) used of \(PondFormat.byteSize(segments.totalBytes)), \(PondFormat.byteSize(segments.freeBytes)) free.")
+                "\(name) storage: \(PondFormat.byteSize(segments.usedBytes)) used of \(PondFormat.byteSize(segments.totalBytes)), \(PondFormat.byteSize(segments.freeBytes)) free.")
         }
     }
 
@@ -665,12 +683,11 @@ struct ManagedFilesView: View {
                 Button("Connect Drive") { activeSheet = .folderPicker }
                     .buttonStyle(.borderedProminent)
             }
-        case .unavailable(let name):
-            VStack(alignment: .leading, spacing: 6) {
-                Label("\(name) is not connected — showing local files and last known drive state. Plug the drive back in, or select it again.",
-                      systemImage: "externaldrive.badge.xmark")
-                    .font(.footnote)
+        case .unavailable:
+            HStack(spacing: 12) {
+                Image(systemName: "externaldrive.badge.xmark")
                     .foregroundStyle(.secondary)
+                    .accessibilityLabel("Drive not connected")
                 Button("Select Drive Again") { activeSheet = .folderPicker }
                     .buttonStyle(.borderedProminent)
             }

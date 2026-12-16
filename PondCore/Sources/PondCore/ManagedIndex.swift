@@ -697,6 +697,15 @@ public enum PondManagedIndex {
     /// adds nothing; a Missing remote copy is not on the drive).
     /// Callers pass 0 managed for an unmanaged drive, whose
     /// remote entries may belong to a previously connected one.
+    /// Bytes of managed files present on this iPhone.
+    public static func managedLocalBytes(
+        _ entries: [PondManagedEntry]
+    ) -> Int64 {
+        entries.reduce(0) { sum, entry in
+            entry.localPresent ? sum + max(entry.size, 0) : sum
+        }
+    }
+
     public static func managedRemoteBytes(
         _ entries: [PondManagedEntry]
     ) -> Int64 {
