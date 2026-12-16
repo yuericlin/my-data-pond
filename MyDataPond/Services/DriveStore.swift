@@ -5,7 +5,10 @@ import PondCore
 /// "iPhone" or "iPad" for user-facing text.
 enum PondDevice {
     static var name: String {
-        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        MainActor.assumeIsolated {
+            UIDevice.current.userInterfaceIdiom == .pad
+                ? "iPad" : "iPhone"
+        }
     }
 }
 
