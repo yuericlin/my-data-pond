@@ -55,10 +55,13 @@ struct ManagedFilesView: View {
     }
 
     private var filtered: [PondManagedEntry] {
+        // Missing (orphan) entries are never shown or counted.
         PondManagedIndex.sorted(
             PondManagedIndex.apply(
                 columnFilter,
-                to: PondManagedIndex.filter(store.entries, query: searchText)),
+                to: PondManagedIndex.filter(
+                    store.entries.filter { $0.status != .missing },
+                    query: searchText)),
             by: sortField,
             ascending: sortAscending)
     }
@@ -343,11 +346,12 @@ struct ManagedFilesView: View {
     /// Total + showing + status breakdown counts, always
     /// visible (not only during selection).
     private var countLine: some View {
+        let visible = store.entries.filter { $0.status != .missing }
         let counts = Dictionary(
-            grouping: store.entries, by: \.status
+            grouping: visible, by: \.status
         ).mapValues(\.count)
         return VStack(alignment: .leading, spacing: 4) {
-            Text("\(store.entries.count) files · Showing \(page.visible.count) of \(page.total)")
+            Text("\(visible.count) files · Showing \(page.visible.count) of \(page.total)")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
