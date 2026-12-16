@@ -231,10 +231,15 @@ struct ManagedFilesView: View {
     /// to the top 100. A funnel + count marks an active filter.
     private var sortBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(PondManagedSortField.allCases, id: \.self) { field in
-                    sortButton(field)
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    ForEach(PondManagedSortField.allCases, id: \.self) { field in
+                        sortButton(field)
+                    }
                 }
+                .padding(4)
+                .background(Color.secondary.opacity(0.15), in: Capsule())
+
                 if !columnFilter.isEmpty {
                     Button {
                         columnFilter = PondManagedFilter()
@@ -242,14 +247,13 @@ struct ManagedFilesView: View {
                         Label("Clear", systemImage: "line.3.horizontal.decrease.circle.fill")
                             .font(.subheadline)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 10)
+                            .background(Color.red.opacity(0.15), in: Capsule())
                             .foregroundStyle(Color.red)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(4)
-            .background(Color.secondary.opacity(0.15), in: Capsule())
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
