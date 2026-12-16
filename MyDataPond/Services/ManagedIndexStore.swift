@@ -285,6 +285,7 @@ private final class PhotoPrefetcher {
 @MainActor
 final class ManagedIndexStore: ObservableObject {
     @Published private(set) var entries: [PondManagedEntry] = []
+    @Published private(set) var duplicateGroups: [[PondManagedEntry]] = []
     @Published private(set) var sources: [PickedSource] = []
     /// REQ-MI-10: Photos is a built-in local source the user can
     /// turn off in Settings. Default ON; persisted in UserDefaults.
@@ -1563,6 +1564,85 @@ final class ManagedIndexStore: ObservableObject {
     /// local copy, drive copy, or both (Synced). Photos assets
     /// delete in one PhotoKit request. Entries with no copies
     /// left are removed; indexes are rewritten split by side.
+    /// Duplicate groups: distinct entries, same size, same
+    /// content hash. Archived phone+drive pair is one entry,
+    /// never a duplicate. iCloud originals skipped (no download).
+    func findDuplicates() async {
+        guard !isBusy else { return }
+        isBusy = true
+        activityMessage = "Finding duplicates…"
+        let bySize = Dictionary(grouping: entries.filter {
+            $0.size > 0 && $0.needsDownload != true
+                && ($0.localPresent || $0.remotePresent)
+        }, by: \.size).filter { $0.value.count > 1 }
+        var groups: [[PondManagedEntry]] = []
+        var done = 0
+        let total = bySize.values.reduce(0) { $0 + $1.count }
+        for (_, candidates) in bySize {
+            var byHash: [String: [PondManagedEntry]] = [:]
+            for entry in candidates {
+                done += 1
+                activityMessage =
+                    "Finding duplicates… \(done) of \(total)"
+                if let hash = await hash(of: entry) {
+                    byHash[hash, default: []].append(entry)
+                }
+            }
+            for (_, group) in byHash where group.count > 1 {
+                groups.append(group.sorted {
+                    ($0.created ?? $0.modified)
+                        < ($1.created ?? $1.modified)
+                })
+            }
+        }
+        duplicateGroups = groups.sorted {
+            ($0.first?.name ?? "") < ($1.first?.name ?? "")
+        }
+        activityMessage = nil
+        isBusy = false
+    }
+
+    private func hash(of entry: PondManagedEntry) async -> String? {
+        if let hash = entry.sha256 { return hash }
+        // Prefer a file copy; Photos exports to temp.
+        for side in [PondManagedSide.local, .remote] {
+            guard let location = entry.location(on: side),
+                  location.present, location.kind != .photos,
+                  let resolved = resolve(location: location, side: side)
+            else { continue }
+            let hash = Self.sha256Hex(of: resolved.url)
+            resolved.accessing?.stopAccessingSecurityScopedResource()
+            if let hash { return hash }
+        }
+        if entry.local?.kind == .photos,
+           let id = entry.local?.sourceID {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent(
+                    "pond-dup-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            if let exported = try? await PhotosService.exportAsset(
+                localIdentifier: id, toFolder: folder,
+                existingLowercased: []) {
+                return Self.sha256Hex(
+                    of: folder.appendingPathComponent(
+                        exported.primaryName))
+            }
+        }
+        return nil
+    }
+
+    /// Keep oldest in each group, delete extras everywhere.
+    func mergeDuplicates(groups: [[PondManagedEntry]]) async {
+        let extraIDs = Set(groups.flatMap { $0.dropFirst().map(\.id) })
+        guard !extraIDs.isEmpty else { return }
+        await deleteSelected(selectedIDs: extraIDs, scope: .both)
+        duplicateGroups.removeAll { group in
+            groups.contains { $0.first?.id == group.first?.id }
+        }
+    }
+
     func deleteSelected(selectedIDs: Set<String>, scope: PondDeleteScope) async {
         guard !isBusy else { return }
         let targets = entries.filter {

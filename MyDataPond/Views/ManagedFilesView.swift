@@ -33,6 +33,8 @@ struct ManagedFilesView: View {
     /// the sort/search changes while confirming.
     @State private var pendingMoveOrderIDs: [String] = []
     @State private var pendingDeleteIDs: Set<String>?
+    @State private var duplicatesMode = false
+    @State private var pendingMerge: [[PondManagedEntry]]?
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
@@ -101,13 +103,37 @@ struct ManagedFilesView: View {
                 .padding(.horizontal)
                 .padding(.top, 4)
             sortBar
-            searchField
+            HStack(spacing: 8) {
+                searchField
+                Button {
+                    duplicatesMode.toggle()
+                    if duplicatesMode {
+                        Task { await store.findDuplicates() }
+                    }
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .padding(10)
+                        .background(
+                            duplicatesMode
+                                ? Color.accentColor
+                                : Color.secondary.opacity(0.2),
+                            in: RoundedRectangle(cornerRadius: 10))
+                        .foregroundStyle(
+                            duplicatesMode ? Color.white : Color.primary)
+                }
+                .accessibilityLabel("Find duplicates")
+            }
+            .padding(.trailing)
             countLine
             if !selectedIDs.isEmpty {
                 selectionBar
             }
             transferCard
-            list
+            if duplicatesMode {
+                duplicatesList
+            } else {
+                list
+            }
         }
         .navigationTitle("Managed Files")
         .navigationBarTitleDisplayMode(.inline)
@@ -154,6 +180,23 @@ struct ManagedFilesView: View {
         }
         .onChange(of: columnFilter) { _, _ in
             limit = PondManagedIndex.pageSize
+        }
+        .confirmationDialog(
+            "Merge duplicates?",
+            isPresented: Binding(
+                get: { pendingMerge != nil },
+                set: { if !$0 { pendingMerge = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Keep Oldest, Delete Extras", role: .destructive) {
+                if let pendingMerge {
+                    Task { await store.mergeDuplicates(groups: pendingMerge) }
+                }
+                pendingMerge = nil
+            }
+            Button("Cancel", role: .cancel) { pendingMerge = nil }
+        } message: {
+            Text("Oldest copy in each group is kept. Extra copies are deleted from \(PondDevice.name) and drive.")
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -791,6 +834,54 @@ struct ManagedFilesView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+    }
+
+    private var duplicatesList: some View {
+        List {
+            if store.duplicateGroups.isEmpty && !store.isBusy {
+                Text("No duplicates found.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(
+                Array(store.duplicateGroups.enumerated()),
+                id: \.offset
+            ) { _, group in
+                Section {
+                    ForEach(
+                        Array(group.enumerated()), id: \.element.id
+                    ) { index, entry in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(entry.name)
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                Text(index == 0 ? "Keep" : "Delete")
+                                    .font(.caption)
+                                    .foregroundStyle(
+                                        index == 0 ? Color.green : Color.red)
+                            }
+                            Text("\(entry.status.label) · \(PondFormat.byteSize(entry.size)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Text(entry.locationLabels.joined(separator: " · "))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Button("Merge This Group") {
+                        pendingMerge = [group]
+                    }
+                } header: {
+                    Text("\(group.count) copies · \(PondFormat.byteSize(group.first?.size ?? 0)) each")
+                }
+            }
+            if store.duplicateGroups.count > 1 {
+                Button("Merge All Groups", role: .destructive) {
+                    pendingMerge = store.duplicateGroups
+                }
             }
         }
         .listStyle(.plain)
