@@ -86,7 +86,7 @@ final class TransferJobTests: XCTestCase {
             action: .bringBack, driveIdentityKey: "d", driveName: "USB",
             items: [.init(entryID: "a", size: 1)], startedAt: now)
         clean.markProcessed(entryID: "a", name: "a", outcome: .done, now: now)
-        XCTAssertEqual(clean.summary(), "Brought back 1 of 1 file(s).")
+        XCTAssertEqual(clean.summary(), "Retrieved 1 of 1 file(s).")
 
         var job = job()
         job.markProcessed(entryID: "a", name: "a.jpg", outcome: .done, now: now)
