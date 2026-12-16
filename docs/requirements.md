@@ -166,9 +166,16 @@ authorization answer and the library is read through PhotoKit.
 
 - **REQ-MI-1** Index files: a versioned index (`"version": 1`) is
   stored locally in Application Support and, on a managed drive, at
-  `.my-data-pond/index.json`. Both hold the same entry set after
-  reconciliation. An unreadable or unknown-version index is rebuilt
-  from a scan instead of crashing. (Round-trip unit-tested.)
+  `.my-data-pond/index.json`. **Each index stores only its own
+  side:** the local index holds only entries with a local copy
+  (local location only), the drive index only entries with a copy
+  on that drive (remote location only). **Synced is derived** by
+  merging the two at runtime — the same entry identity present in
+  both. With no drive attached, only the local index loads, so
+  only local files/counts show. The local index also loads at
+  launch so counts/list show immediately. An unreadable or
+  unknown-version index is rebuilt from a scan instead of
+  crashing. (Split/merge round-trip unit-tested.)
 - **REQ-MI-2** Managed set and metadata: managed files are the
   contents of the managed folders (iPhone `MyDataPond/` and the
   drive's `MyDataPond/`), the Photos library (REQ-MI-10, toggle

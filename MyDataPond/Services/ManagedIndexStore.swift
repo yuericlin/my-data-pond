@@ -322,6 +322,12 @@ final class ManagedIndexStore: ObservableObject {
            !job.isFinished {
             pendingJob = job
         }
+        // Local index loads immediately: counts and list show
+        // local files at launch, drive or no drive; refresh
+        // then reconciles against scans (and the drive index
+        // when connected).
+        entries = PondManagedIndex.localOnly(
+            Self.loadIndex(at: Self.localIndexURL))
         if let data = try? Data(contentsOf: Self.transferProfileURL) {
             lastTransferProfile = PondTransferProfileCoding.decode(data)
         }
@@ -1113,13 +1119,20 @@ final class ManagedIndexStore: ObservableObject {
             nil
         }
         await Task.detached(priority: .userInitiated) {
-            let file = PondManagedIndexFile(
-                updatedAt: Date(), entries: snapshot)
-            guard let data = try? PondManagedIndex.encode(file)
-            else { return }
-            try? data.write(to: localURL, options: .atomic)
+            // REQ-MI-1: each index stores only its own side.
+            let localFile = PondManagedIndexFile(
+                updatedAt: Date(),
+                entries: PondManagedIndex.localOnly(snapshot))
+            if let data = try? PondManagedIndex.encode(localFile) {
+                try? data.write(to: localURL, options: .atomic)
+            }
             if let driveURL {
-                try? data.write(to: driveURL, options: .atomic)
+                let driveFile = PondManagedIndexFile(
+                    updatedAt: Date(),
+                    entries: PondManagedIndex.remoteOnly(snapshot))
+                if let data = try? PondManagedIndex.encode(driveFile) {
+                    try? data.write(to: driveURL, options: .atomic)
+                }
             }
         }.value
     }
@@ -1680,10 +1693,14 @@ extension ManagedIndexStore {
             photosScanned: input.photosScanned,
             now: input.now)
 
-        // Write both indexes back (REQ-MI-1/REQ-MI-6).
+        // Write both indexes back (REQ-MI-1/REQ-MI-6), each
+        // storing only its own side; Synced is derived by
+        // merging them at load.
         var errorMessage: String?
-        let file = PondManagedIndexFile(updatedAt: input.now, entries: entries)
-        if let data = try? PondManagedIndex.encode(file) {
+        let localFile = PondManagedIndexFile(
+            updatedAt: input.now,
+            entries: PondManagedIndex.localOnly(entries))
+        if let data = try? PondManagedIndex.encode(localFile) {
             do {
                 try FileManager.default.createDirectory(
                     at: input.localIndexURL.deletingLastPathComponent(),
@@ -1692,7 +1709,12 @@ extension ManagedIndexStore {
             } catch {
                 errorMessage = "Could not save the local index: \(error.localizedDescription)"
             }
-            if let driveIndexURL = input.driveIndexURL {
+        }
+        if let driveIndexURL = input.driveIndexURL {
+            let driveFile = PondManagedIndexFile(
+                updatedAt: input.now,
+                entries: PondManagedIndex.remoteOnly(entries))
+            if let data = try? PondManagedIndex.encode(driveFile) {
                 do {
                     try data.write(to: driveIndexURL, options: .atomic)
                 } catch {

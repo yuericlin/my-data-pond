@@ -479,6 +479,38 @@ public enum PondManagedIndex {
         return false
     }
 
+    // MARK: - Split indexes (REQ-MI-1)
+
+    /// Local index projection: only entries with a local copy,
+    /// carrying only the local location. The iPhone index
+    /// stores no drive information.
+    public static func localOnly(
+        _ entries: [PondManagedEntry]
+    ) -> [PondManagedEntry] {
+        entries.compactMap { entry in
+            guard entry.local != nil else { return nil }
+            var copy = entry
+            copy.remote = nil
+            return copy
+        }
+    }
+
+    /// Drive index projection: only entries with a copy on
+    /// that drive, carrying only the remote location. The
+    /// drive index stores no iPhone information. "Synced" is
+    /// derived at runtime by merging the two indexes — the
+    /// same entry identity present in both.
+    public static func remoteOnly(
+        _ entries: [PondManagedEntry]
+    ) -> [PondManagedEntry] {
+        entries.compactMap { entry in
+            guard entry.remote != nil else { return nil }
+            var copy = entry
+            copy.local = nil
+            return copy
+        }
+    }
+
     // MARK: - Merge (REQ-MI-6)
 
     /// Merge the local and remote index entry lists into one set.

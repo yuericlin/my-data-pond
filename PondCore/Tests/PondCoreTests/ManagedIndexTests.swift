@@ -143,6 +143,43 @@ final class ManagedIndexTests: XCTestCase {
     }
 
 
+
+    // REQ-MI-1: split indexes — local index stores only local
+    // info, drive index only drive info; Synced is derived by
+    // merging (same identity in both).
+    func testREQ_MI_1_splitIndexes() {
+        let synced = entry(
+            id: "s", local: location(path: "cat.jpg"),
+            remote: location(path: "cat.jpg"))
+        let localOnlyEntry = entry(id: "l", local: location(path: "dog.jpg"))
+        let remoteOnlyEntry = entry(id: "r", remote: location(path: "bird.jpg"))
+        let all = [synced, localOnlyEntry, remoteOnlyEntry]
+
+        let localIndex = PondManagedIndex.localOnly(all)
+        XCTAssertEqual(Set(localIndex.map(\.id)), ["s", "l"])
+        XCTAssertTrue(localIndex.allSatisfy { $0.remote == nil })
+        XCTAssertTrue(localIndex.allSatisfy { $0.local != nil })
+
+        let driveIndex = PondManagedIndex.remoteOnly(all)
+        XCTAssertEqual(Set(driveIndex.map(\.id)), ["s", "r"])
+        XCTAssertTrue(driveIndex.allSatisfy { $0.local == nil })
+        XCTAssertTrue(driveIndex.allSatisfy { $0.remote != nil })
+
+        // No drive: local index alone shows no Remote entries.
+        XCTAssertFalse(localIndex.contains { $0.status == .remote })
+
+        // Merging the split indexes derives Synced again.
+        let merged = PondManagedIndex.merge(
+            local: localIndex, remote: driveIndex)
+        XCTAssertEqual(merged.count, 3)
+        XCTAssertEqual(
+            merged.first { $0.id == "s" }?.status, .synced)
+        XCTAssertEqual(
+            merged.first { $0.id == "l" }?.status, .local)
+        XCTAssertEqual(
+            merged.first { $0.id == "r" }?.status, .remote)
+    }
+
     // REQ-MI-6 regression (2026-12-16): a Synced Photos entry
     // plus a Remote-only duplicate sharing the same drive slot
     // (drive-index merge under a different modified time) must
