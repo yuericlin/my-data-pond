@@ -223,7 +223,11 @@ authorization answer and the library is read through PhotoKit.
   remote indexes are merged (match by ID, then SHA-256, then
   name + size + modified time), scanned copies attach to existing
   entries, and indexed copies that vanished are marked Missing
-  rather than silently dropped. With no managed drive connected,
+  rather than silently dropped. **One entry per slot:** entries
+  sharing the same local or remote slot collapse into one in
+  merge and reconcile, so a copy recorded twice (e.g. drive
+  index merged back under a different modified time) never
+  survives as an orphan duplicate. With no managed drive connected,
   remote state keeps its last known value. Both indexes are
   written back. (Merge/reconcile unit-tested.)
 - **REQ-MI-7** Preview: a present copy can be previewed with Quick

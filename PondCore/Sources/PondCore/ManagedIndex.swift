@@ -424,6 +424,61 @@ public enum PondManagedIndex {
             otherID: b.id, name: b.name, size: b.size, modified: b.modified, sha256: b.sha256)
     }
 
+    /// REQ-MI-6 invariant: one entry per slot. Two entries
+    /// sharing the same local slot or the same remote slot are
+    /// the same physical copy recorded twice (e.g. a Photos
+    /// entry whose drive copy was merged back from the drive
+    /// index under a different modified time, creating a
+    /// Remote-only duplicate of a Synced file). Collapse them,
+    /// keeping both sides' locations. Applied in merge and
+    /// reconcile so duplicates can never accumulate — the
+    /// guarantee against orphan duplicate entries.
+    public static func dedupeSameSlot(
+        _ entries: [PondManagedEntry]
+    ) -> [PondManagedEntry] {
+        var result: [PondManagedEntry] = []
+        for candidate in entries {
+            if let index = result.firstIndex(where: {
+                sharesSlot($0, candidate)
+            }) {
+                result[index] = combined(result[index], candidate)
+            } else {
+                result.append(candidate)
+            }
+        }
+        // Combining can make an entry share a slot with an
+        // earlier one it did not share before; repeat until
+        // stable (each pass strictly shrinks or stops).
+        var previousCount = entries.count + 1
+        while result.count < previousCount {
+            previousCount = result.count
+            var next: [PondManagedEntry] = []
+            for candidate in result {
+                if let index = next.firstIndex(where: {
+                    sharesSlot($0, candidate)
+                }) {
+                    next[index] = combined(next[index], candidate)
+                } else {
+                    next.append(candidate)
+                }
+            }
+            result = next
+        }
+        return result
+    }
+
+    private static func sharesSlot(
+        _ a: PondManagedEntry, _ b: PondManagedEntry
+    ) -> Bool {
+        if let x = a.local, let y = b.local, x.slotKey == y.slotKey {
+            return true
+        }
+        if let x = a.remote, let y = b.remote, x.slotKey == y.slotKey {
+            return true
+        }
+        return false
+    }
+
     // MARK: - Merge (REQ-MI-6)
 
     /// Merge the local and remote index entry lists into one set.
@@ -434,15 +489,17 @@ public enum PondManagedIndex {
         local: [PondManagedEntry],
         remote: [PondManagedEntry]
     ) -> [PondManagedEntry] {
-        var result = local
-        for candidate in remote {
-            if let index = result.firstIndex(where: { isSameFile($0, candidate) }) {
+        var result = dedupeSameSlot(local)
+        for candidate in dedupeSameSlot(remote) {
+            if let index = result.firstIndex(where: {
+                sharesSlot($0, candidate) || isSameFile($0, candidate)
+            }) {
                 result[index] = combined(result[index], candidate)
             } else {
                 result.append(candidate)
             }
         }
-        return result
+        return dedupeSameSlot(result)
     }
 
     private static func combined(_ a: PondManagedEntry, _ b: PondManagedEntry) -> PondManagedEntry {
@@ -466,6 +523,8 @@ public enum PondManagedIndex {
             return other
         case (let x?, let y?):
             if x.present != y.present { return x.present ? x : y }
+            if x.kind == .photos { return x }
+            if y.kind == .photos { return y }
             return x
         }
     }
@@ -529,6 +588,7 @@ public enum PondManagedIndex {
             return (entry.local == nil && entry.remote == nil) ? nil : entry
         }
 
+        result = dedupeSameSlot(result)
         var foundSlots: [PondManagedSide: Set<String>] = [.local: [], .remote: []]
         for scanned in scannedLocal + scannedRemote {
             foundSlots[scanned.side, default: []].insert(scanned.location.slotKey)
@@ -552,7 +612,7 @@ public enum PondManagedIndex {
                 result[index].updatedAt = now
             }
         }
-        return result
+        return dedupeSameSlot(result)
     }
 
     private static func isActive(

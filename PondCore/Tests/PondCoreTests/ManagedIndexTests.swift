@@ -142,6 +142,61 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(PondManagedIndex.merge(local: [plainLocal], remote: [other]).count, 2)
     }
 
+
+    // REQ-MI-6 regression (2026-12-16): a Synced Photos entry
+    // plus a Remote-only duplicate sharing the same drive slot
+    // (drive-index merge under a different modified time) must
+    // collapse to one Synced entry — no orphan duplicates.
+    func testREQ_MI_6_dedupeSameSlot() {
+        let photos = location(
+            kind: .photos, sourceID: "asset-1", root: "Photos",
+            path: "cat.jpg")
+        let drive = location(path: "cat.jpg")
+        let synced = entry(
+            id: "a", modified: 1_699_000_000,
+            local: photos, remote: drive)
+        // Same drive slot, export-time modified: isSameFile
+        // alone would NOT match these.
+        let duplicate = entry(
+            id: "b", modified: 1_700_000_000, remote: drive)
+        let deduped = PondManagedIndex.dedupeSameSlot([synced, duplicate])
+        XCTAssertEqual(deduped.count, 1)
+        XCTAssertEqual(deduped.first?.status, .synced)
+        XCTAssertEqual(deduped.first?.local?.kind, .photos)
+
+        // Merge path: drive index brings the duplicate back.
+        let merged = PondManagedIndex.merge(
+            local: [synced], remote: [duplicate])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.status, .synced)
+
+        // Reconcile path: rescan finds both slots once; the
+        // duplicate does not survive as Remote.
+        let scannedLocal = PondScannedFile(
+            side: .local, location: photos, name: "cat.jpg",
+            size: 100, created: nil,
+            modified: Date(timeIntervalSince1970: 1_699_000_000),
+            type: "jpg", sha256: nil)
+        let scannedRemote = PondScannedFile(
+            side: .remote, location: drive, name: "cat.jpg",
+            size: 100, created: nil,
+            modified: Date(timeIntervalSince1970: 1_700_000_000),
+            type: "jpg", sha256: nil)
+        let reconciled = PondManagedIndex.reconcile(
+            entries: [synced, duplicate],
+            scannedLocal: [scannedLocal],
+            scannedRemote: [scannedRemote],
+            remoteScanned: true,
+            activeSourceIDs: [], now: now)
+        XCTAssertEqual(reconciled.count, 1)
+        XCTAssertEqual(reconciled.first?.status, .synced)
+
+        // Different slots stay separate entries.
+        let other = entry(id: "c", remote: location(path: "dog.jpg"))
+        XCTAssertEqual(
+            PondManagedIndex.dedupeSameSlot([synced, other]).count, 2)
+    }
+
     // REQ-MI-6: reconcile marks vanished copies Missing, keeps
     // disconnected-drive state, and drops removed sources.
     func testREQ_MI_6_reconcile() {
