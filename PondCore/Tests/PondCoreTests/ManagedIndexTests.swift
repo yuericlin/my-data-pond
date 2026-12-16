@@ -100,8 +100,9 @@ final class ManagedIndexTests: XCTestCase {
                 local: location(path: "cat.jpg"),
                 remote: location(kind: .pickedFolder, sourceID: "s1", root: "Photos", path: "Photos/cat.jpg"))])
         let data = try PondManagedIndex.encode(file)
-        // Spacing-agnostic: pretty-print colon spacing differs
-        // between Apple and Linux Foundation versions.
+        // Compact encoding (REQ-MI-13 performance): no pretty
+        // printing; checkpoints write this every 50 files.
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\n"))
         let object = try JSONSerialization.jsonObject(with: data)
         XCTAssertEqual((object as? [String: Any])?["version"] as? Int, 1)
         let decoded = PondManagedIndex.decode(data)

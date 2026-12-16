@@ -69,6 +69,21 @@ final class PondCoreTests: XCTestCase {
         )
     }
 
+    // REQ-MI-13: the cached-lowercased variant used by batch
+    // transfers matches the plain one, case-insensitively.
+    func testREQ_CP_2_uniqueNameLowercasedCache() {
+        XCTAssertEqual(
+            PondNaming.uniqueName(
+                for: "a.txt", isDirectory: false,
+                existingLowercased: ["a.txt", "a 2.txt"]),
+            "a 3.txt")
+        XCTAssertEqual(
+            PondNaming.uniqueName(
+                for: "B.txt", isDirectory: false,
+                existingLowercased: ["a.txt"]),
+            "B.txt")
+    }
+
     func testREQ_CP_2_uniqueNameFolderAndExtensionless() {
         XCTAssertEqual(
             PondNaming.uniqueName(for: "My.Folder", isDirectory: true, existing: ["My.Folder"]),

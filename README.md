@@ -64,7 +64,11 @@ NTFS drives do not mount on iPhone.
   remaining) with Pause/Cancel, processing files in the list's
   current sort order, and an unfinished job can be
   resumed next time — even after quitting the app or unplugging
-  the drive
+  the drive. Copy/Bring Back never hash (only Move verifies
+  before deleting), the destination folder is listed once per
+  job, and each run's per-phase timing profile (copy, hash,
+  listing, job save, index, Photos, other) is shown in the
+  finish summary and Settings > About
 - Graceful handling when the drive is unplugged
 
 ## Build from source

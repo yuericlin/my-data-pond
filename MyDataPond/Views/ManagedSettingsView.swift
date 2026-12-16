@@ -99,6 +99,22 @@ struct ManagedSettingsView: View {
 
             Section("About") {
                 LabeledContent("Version", value: Self.versionText)
+                if let profile = store.lastTransferProfile {
+                    // REQ-MI-14: where the last transfer's time
+                    // went, so slowness has numbers.
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(profile.summaryText)
+                        ForEach(profile.phaseRows, id: \.label) { row in
+                            HStack {
+                                Text(row.label)
+                                Spacer()
+                                Text("\(PondTransferProfile.durationText(row.seconds)) · \(Int((row.share * 100).rounded()))%")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.callout)
+                        }
+                    }
+                }
                 Text("My Data Pond is an independent file manager, not affiliated with or endorsed by Apple or any drive manufacturer. Your files stay on your iPhone and your drive — the app has no cloud and sends nothing anywhere. Always keep another copy of important files; use is at your own responsibility.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

@@ -168,8 +168,9 @@ authorization answer and the library is read through PhotoKit.
   drive's `MyDataPond/`), the Photos library (REQ-MI-10, toggle
   default on), plus user-picked remembered local/remote
   files and folders. Each entry stores identity (stable ID), name,
-  size, created/modified times, type, SHA-256 when computed (lazily,
-  when a copy/move/bring-back is made — scanning does not hash), local
+  size, created/modified times, type, SHA-256 when computed (only
+  when a Move verifies its drive copy, REQ-MI-13 — scanning and
+  Copy/Bring Back do not hash), local
   and/or remote location, and indexed/updated timestamps. Existing
   files are indexed in place: an original is never copied into its
   own side's managed folder.
@@ -190,8 +191,8 @@ authorization answer and the library is read through PhotoKit.
   iPhone original stays, status becomes Synced. **Move to Drive**
   (Local or Synced) ends Remote: a Local file is copied to the
   drive's `MyDataPond/` folder and its iPhone original is deleted
-  only after the drive copy is verified (size, and SHA-256 when
-  known); a Synced file's iPhone copy is deleted after its drive
+  only after the drive copy is verified (size + SHA-256);
+  a Synced file's iPhone copy is deleted after its drive
   copy is verified. Move always asks for confirmation first,
   stating how many files will be removed from the iPhone; if the
   iPhone copy cannot be removed after copying, the file is Synced
@@ -252,7 +253,8 @@ authorization answer and the library is read through PhotoKit.
   default ON** (persisted). On + authorized: every photo/video
   asset is indexed in place (original filename, created/modified
   dates, type, primary-resource size, location "iPhone Photos";
-  SHA-256 lazily at copy time) — scanning reads metadata only.
+  SHA-256 only when a Move verifies, REQ-MI-13) — scanning reads
+  metadata only.
   Limited access indexes only the selected assets and says so.
   Access never decided: Managed Files shows an "Allow Photos
   Access" banner button instead of prompting silently; denied
@@ -319,9 +321,22 @@ authorization answer and the library is read through PhotoKit.
   same drive is connected, or says to connect that drive
   first. Files that vanished or became ineligible while paused
   are skipped and counted. The index is checkpointed during
-  the job (every 10 files or 2 seconds, and at every stopping
-  point), so completed files already show Synced/Remote even
-  if the job is never resumed. Only one job at a time: starting
+  the job (compact JSON, every 50 files or 10 seconds, and at
+  every stopping point; encode/write off the main thread), so
+  completed files already show Synced/Remote even if the job
+  is never resumed. Performance rules: **Copy and Bring Back
+  never hash** (nothing is deleted; identity matches by
+  name+size+modified) — only Move verifies, hashing the local
+  source once (file sources) and reading the drive copy once,
+  off the main thread. The destination folder is created and
+  listed **once per job** and written names are cached in
+  memory, so unique-name picking never re-lists a growing
+  folder over USB. Job saves stay after every file (exact
+  resume; format unchanged, so a job paused by an older build
+  resumes) but encode/write off the main thread. Entry lookup
+  is by ID dictionary, picked-source bookmarks resolve once
+  per job, and the published list/progress update at
+  checkpoints and a few times a second, not per file. Only one job at a time: starting
   another action while one is paused is refused with guidance
   to resume or discard it. Move semantics are unchanged
   (REQ-MI-4): each iPhone copy is deleted only after its drive
@@ -332,3 +347,17 @@ authorization answer and the library is read through PhotoKit.
   them on resume, and cancelling the system confirmation
   leaves those files Synced (partial, nothing lost).
   (Job model/progress/rate/summary unit-tested.)
+- **REQ-MI-14** Transfer profiling: every transfer run aggregates
+  **per-phase timings** over the job (clock reads around each
+  phase of each file; no per-file logs, negligible overhead):
+  copy/export write, hash/verify, destination listing/name
+  pick, job save, index checkpoint, Photos lookup/delete, and
+  Other (whatever the phases do not account for), plus total
+  elapsed, files, bytes, and MB/s. The last run's profile
+  persists (its own versioned file; the job format is
+  untouched) and is shown in the finish summary ("Last
+  transfer: N files, Y, Z, W MB/s" + phase percentages) and in
+  Settings > About with the full phase breakdown, so slowness
+  is diagnosable from numbers. A pause/resume segment profiles
+  as its own run. (Profile aggregation/formatting/coding
+  unit-tested.)

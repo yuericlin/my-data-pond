@@ -102,8 +102,9 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
 }
 
 /// One managed file: identity plus all metadata we can gather
-/// (REQ-MI-1/REQ-MI-2). `sha256` is filled in lazily — when a copy is
-/// made by a copy/move/bring-back — because hashing every file on scan would be
+/// (REQ-MI-1/REQ-MI-2). `sha256` is filled in lazily — only when a
+/// Move verifies its drive copy before deleting the iPhone copy
+/// (REQ-MI-13) — because hashing every file on scan would be
 /// slow on a large drive.
 public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     public var id: String
@@ -366,7 +367,7 @@ public enum PondManagedIndex {
 
     public static func encode(_ file: PondManagedIndexFile) throws -> Data {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(file)
     }

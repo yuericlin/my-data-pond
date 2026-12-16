@@ -364,3 +364,177 @@ public struct PondTransferRate: Equatable, Sendable {
         return String(format: "about %.1f hr left", hours)
     }
 }
+
+
+/// REQ-MI-14: aggregated per-phase timings for one transfer run
+/// (a whole job, or one pause/resume segment of it). The engine
+/// reads a clock around each phase of each file and adds the
+/// elapsed seconds here — no per-file logs, negligible overhead.
+/// Whatever the phases do not account for is reported as Other,
+/// so a slow phase cannot hide.
+public struct PondTransferPhaseTimings: Codable, Equatable, Sendable {
+    /// Writing the copy: file copy, or Photos original export.
+    public var copyWrite: Double = 0
+    /// SHA-256 hashing and copy verification reads (Move only).
+    public var hashVerify: Double = 0
+    /// Listing the destination folder / picking a unique name.
+    public var destinationListing: Double = 0
+    /// Persisting the job after each file.
+    public var jobSave: Double = 0
+    /// Checkpointing the local + drive indexes.
+    public var indexCheckpoint: Double = 0
+    /// PhotoKit asset lookup and batched deletes.
+    public var photosLookup: Double = 0
+
+    public init() {}
+
+    public var accountedSeconds: Double {
+        copyWrite + hashVerify + destinationListing
+            + jobSave + indexCheckpoint + photosLookup
+    }
+
+    public mutating func add(_ other: PondTransferPhaseTimings) {
+        copyWrite += other.copyWrite
+        hashVerify += other.hashVerify
+        destinationListing += other.destinationListing
+        jobSave += other.jobSave
+        indexCheckpoint += other.indexCheckpoint
+        photosLookup += other.photosLookup
+    }
+}
+
+/// REQ-MI-14: the persisted profile of the last transfer run
+/// (Application Support, separate from the job file so the job
+/// format is unchanged). Surfaced in the finish summary and in
+/// Settings > About, so "why is it slow" has numbers.
+public struct PondTransferProfile: Codable, Equatable, Sendable {
+    public static let currentVersion = 1
+    public static let fileName = "transfer-profile.json"
+
+    public var version: Int
+    public var action: PondTransferAction
+    public var startedAt: Date
+    public var endedAt: Date
+    /// Files processed in this run (done + partial + failed).
+    public var files: Int
+    /// Bytes of files that completed (done + partial).
+    public var bytes: Int64
+    public var timings: PondTransferPhaseTimings
+
+    public init(
+        action: PondTransferAction,
+        startedAt: Date,
+        endedAt: Date,
+        files: Int,
+        bytes: Int64,
+        timings: PondTransferPhaseTimings
+    ) {
+        self.version = Self.currentVersion
+        self.action = action
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.files = files
+        self.bytes = bytes
+        self.timings = timings
+    }
+
+    public var elapsedSeconds: Double {
+        max(0, endedAt.timeIntervalSince(startedAt))
+    }
+
+    /// Time no phase accounted for (UI, scheduling, deletes,
+    /// bookkeeping). Never negative: overlapping phase clocks
+    /// cannot make the total exceed the wall clock.
+    public var otherSeconds: Double {
+        max(0, elapsedSeconds - timings.accountedSeconds)
+    }
+
+    public var megabytesPerSecond: Double {
+        guard elapsedSeconds > 0 else { return 0 }
+        return Double(bytes) / 1_000_000 / elapsedSeconds
+    }
+
+    /// Phase rows in display order. Other is always last.
+    public var phaseRows: [PondTransferPhaseRow] {
+        let rows: [(String, Double)] = [
+            ("Copy / export write", timings.copyWrite),
+            ("Hash / verify", timings.hashVerify),
+            ("Destination listing", timings.destinationListing),
+            ("Job save", timings.jobSave),
+            ("Index checkpoint", timings.indexCheckpoint),
+            ("Photos lookup", timings.photosLookup),
+            ("Other", otherSeconds),
+        ]
+        let elapsed = elapsedSeconds
+        return rows.map { label, seconds in
+            PondTransferPhaseRow(
+                label: label, seconds: seconds,
+                share: elapsed > 0 ? min(1, seconds / elapsed) : 0)
+        }
+    }
+
+    /// "Last transfer: 1,684 files, 2.1 GB, 3.2 min, 11 MB/s"
+    public var summaryText: String {
+        "Last transfer: \(files) file(s), "
+            + "\(PondFormat.byteSize(bytes)), "
+            + "\(Self.durationText(elapsedSeconds)), "
+            + String(format: "%.1f MB/s", megabytesPerSecond)
+    }
+
+    /// "Copy 82% · Hash/verify 3% · Listing 1% · Job save 2% ·
+    /// Index 4% · Photos 5% · Other 3%"
+    public var breakdownText: String {
+        let short = [
+            "Copy", "Hash/verify", "Listing", "Job save",
+            "Index", "Photos", "Other",
+        ]
+        return zip(short, phaseRows).map { name, row in
+            "\(name) \(Int((row.share * 100).rounded()))%"
+        }.joined(separator: " · ")
+    }
+
+    public static func durationText(_ seconds: Double) -> String {
+        if seconds < 90 {
+            return String(format: "%.0f sec", seconds)
+        }
+        if seconds < 5400 {
+            return String(format: "%.1f min", seconds / 60)
+        }
+        return String(format: "%.1f hr", seconds / 3600)
+    }
+}
+
+/// One REQ-MI-14 phase row for display: label, seconds, and
+/// share of elapsed (0...1).
+public struct PondTransferPhaseRow: Equatable, Sendable {
+    public var label: String
+    public var seconds: Double
+    public var share: Double
+
+    public init(label: String, seconds: Double, share: Double) {
+        self.label = label
+        self.seconds = seconds
+        self.share = share
+    }
+}
+
+public enum PondTransferProfileCoding {
+    public static func encode(_ profile: PondTransferProfile) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(profile)
+    }
+
+    /// Nil for unreadable data or an unknown version; the caller
+    /// then shows no diagnostics row.
+    public static func decode(_ data: Data) -> PondTransferProfile? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let profile = try? decoder.decode(
+                PondTransferProfile.self, from: data),
+              profile.version == PondTransferProfile.currentVersion
+        else { return nil }
+        return profile
+    }
+}

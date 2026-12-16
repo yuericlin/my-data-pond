@@ -140,4 +140,55 @@ final class TransferJobTests: XCTestCase {
         XCTAssertTrue(PondTransferAction.moveToDrive.isEligible(local))
         XCTAssertFalse(PondTransferAction.bringBack.isEligible(local))
     }
+
+    // REQ-MI-14: phase aggregation, Other remainder, MB/s,
+    // summary/breakdown text, and coding round-trip. The job
+    // format itself is untouched by profiling.
+    func testREQ_MI_14_transferProfile() throws {
+        var timings = PondTransferPhaseTimings()
+        timings.copyWrite = 82
+        timings.hashVerify = 3
+        timings.destinationListing = 1
+        timings.jobSave = 2
+        timings.indexCheckpoint = 4
+        timings.photosLookup = 5
+        var extra = PondTransferPhaseTimings()
+        extra.copyWrite = 0
+        timings.add(extra)
+        XCTAssertEqual(timings.accountedSeconds, 97, accuracy: 0.001)
+
+        let profile = PondTransferProfile(
+            action: .copyToDrive,
+            startedAt: now,
+            endedAt: now.addingTimeInterval(100),
+            files: 1684,
+            bytes: 1_100_000_000,
+            timings: timings)
+        XCTAssertEqual(profile.elapsedSeconds, 100, accuracy: 0.001)
+        XCTAssertEqual(profile.otherSeconds, 3, accuracy: 0.001)
+        XCTAssertEqual(profile.megabytesPerSecond, 11, accuracy: 0.001)
+        XCTAssertEqual(
+            profile.summaryText,
+            "Last transfer: 1684 file(s), 1.1 GB, 1.7 min, 11.0 MB/s")
+        XCTAssertEqual(
+            profile.breakdownText,
+            "Copy 82% · Hash/verify 3% · Listing 1% · Job save 2% "
+                + "· Index 4% · Photos 5% · Other 3%")
+        XCTAssertEqual(profile.phaseRows.count, 7)
+        XCTAssertEqual(profile.phaseRows.last?.label, "Other")
+
+        let data = try PondTransferProfileCoding.encode(profile)
+        XCTAssertEqual(PondTransferProfileCoding.decode(data), profile)
+        XCTAssertNil(PondTransferProfileCoding.decode(Data("{}".utf8)))
+
+        // Overlapping clocks never make Other negative.
+        var over = PondTransferPhaseTimings()
+        over.copyWrite = 50
+        let overlapped = PondTransferProfile(
+            action: .bringBack, startedAt: now,
+            endedAt: now.addingTimeInterval(10),
+            files: 1, bytes: 0, timings: over)
+        XCTAssertEqual(overlapped.otherSeconds, 0, accuracy: 0.001)
+        XCTAssertEqual(overlapped.megabytesPerSecond, 0, accuracy: 0.001)
+    }
 }
