@@ -35,7 +35,7 @@ public enum PondTransferAction: String, Codable, Equatable, Sendable {
     public var eligibleKind: String {
         switch self {
         case .copyToDrive: return "Local"
-        case .moveToDrive: return "Local or Synced"
+        case .moveToDrive: return "Local or Archived"
         case .bringBack: return "Remote"
         }
     }
@@ -255,7 +255,7 @@ public struct PondTransferJob: Codable, Equatable, Sendable {
         ]
         if partialCount > 0 {
             parts.append(
-                "\(partialCount) copied to the drive but the iPhone copy could not be removed (now Synced, nothing lost):\n"
+                "\(partialCount) copied to the drive but the iPhone copy could not be removed (now Archived, nothing lost):\n"
                     + partialDetails.joined(separator: "\n"))
         }
         if skippedCount > 0 {

@@ -588,7 +588,7 @@ final class ManagedIndexStore: ObservableObject {
             case .copyToDrive:
                 summaryMessage = "Nothing to copy: only Local files can be copied to the drive."
             case .moveToDrive:
-                summaryMessage = "Nothing to move: only Local or Synced files can be moved to the drive."
+                summaryMessage = "Nothing to move: only Local or Archived files can be moved to the drive."
             case .bringBack:
                 summaryMessage = "Nothing to bring back: only Remote files can be brought back."
             }

@@ -89,10 +89,10 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
         switch self {
         case .local: return "Local Offline"
         case .remote: return "Drive"
-        case .synced: return "Synced Offline"
+        case .synced: return "Archived Offline"
         case .missing: return "Missing"
         case .iCloud: return "Local iCloud"
-        case .syncedICloud: return "Synced iCloud"
+        case .syncedICloud: return "Archived iCloud"
         }
     }
 

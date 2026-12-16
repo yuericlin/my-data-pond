@@ -46,7 +46,7 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(entry(local: gone, remote: gone).status, .missing)
         XCTAssertEqual(entry(local: here, remote: gone).status, .local)
         XCTAssertEqual(entry(local: gone, remote: here).status, .remote)
-        XCTAssertEqual(PondManagedStatus.synced.label, "Synced Offline")
+        XCTAssertEqual(PondManagedStatus.synced.label, "Archived Offline")
     }
 
     // REQ-MI-4: Copy to Drive only Local, Bring Back only Remote,
