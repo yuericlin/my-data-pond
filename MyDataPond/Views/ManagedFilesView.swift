@@ -117,12 +117,13 @@ struct ManagedFilesView: View {
                             .font(.caption2)
                             .offset(x: 6, y: 6)
                     }
-                        .padding(10)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                         .background(
                             duplicatesMode
                                 ? Color.accentColor
                                 : Color.secondary.opacity(0.2),
-                            in: RoundedRectangle(cornerRadius: 10))
+                            in: Capsule())
                         .foregroundStyle(
                             duplicatesMode ? Color.white : Color.primary)
                 }
