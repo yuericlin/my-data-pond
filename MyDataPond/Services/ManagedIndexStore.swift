@@ -1752,7 +1752,9 @@ extension ManagedIndexStore {
             kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
             relativeBase: nil,
             onProgress: input.onProgress.map { report in
-                { count in report("Scanning folders… \(count) files") }
+                { count, folder in
+                    report("Scanning folders… \(count) files · \(folder)")
+                }
             })
         for source in input.localSources {
             scannedLocal += scanPickedLocal(source)
@@ -1769,7 +1771,9 @@ extension ManagedIndexStore {
                 kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
                 relativeBase: nil,
                 onProgress: input.onProgress.map { report in
-                    { count in report("Scanning drive… \(count) files") }
+                    { count, folder in
+                        report("Scanning drive… \(count) files · \(folder)")
+                    }
                 })
             for source in input.remoteSources {
                 scannedRemote += scanPickedRemote(source, driveRoot: driveRoot, driveName: input.driveName)
@@ -1837,7 +1841,7 @@ extension ManagedIndexStore {
         sourceID: String?,
         rootName: String,
         relativeBase: String?,
-        onProgress: ((Int) -> Void)? = nil
+        onProgress: ((Int, String) -> Void)? = nil
     ) -> [PondScannedFile] {
         let keys: [URLResourceKey] = [
             .isDirectoryKey, .fileSizeKey,
@@ -1865,7 +1869,11 @@ extension ManagedIndexStore {
                 relative = relativeBase + "/" + relative
             }
             if results.count % 50 == 0 {
-                onProgress?(results.count)
+                let folder = (relative as NSString)
+                    .deletingLastPathComponent
+                onProgress?(
+                    results.count,
+                    folder.isEmpty ? rootName : folder)
             }
             results.append(scannedFile(
                 url: url, values: values, side: side,
