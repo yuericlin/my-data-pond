@@ -50,10 +50,16 @@ struct ManagedSettingsView: View {
 
     @State private var picker: PickerKind?
 
+    /// REQ-DR-8 legend dot, scaling with Dynamic Type.
+    @ScaledMetric(relativeTo: .footnote) private var legendDotSize: CGFloat = 10
+
     var body: some View {
         List {
             Section {
                 driveStatusRow
+                if case .connected(let info) = driveStore.state {
+                    capacityRow(info)
+                }
                 driveActions
                 if let info = store.connectedInfo {
                     if info.isManaged {
@@ -89,6 +95,16 @@ struct ManagedSettingsView: View {
                 Text("iPhone")
             } footer: {
                 Text("Photos and picked folders/files are indexed in place — they are not copied into MyDataPond. Turning a source off or removing a pick stops managing it; nothing is deleted, and files already on the drive become Remote. Turning it back on rescans it.")
+            }
+
+            Section("About") {
+                LabeledContent("Version", value: Self.versionText)
+                Text("My Data Pond is an independent file manager, not affiliated with or endorsed by Apple or any drive manufacturer. Your files stay on your iPhone and your drive — the app has no cloud and sends nothing anywhere. Always keep another copy of important files; use is at your own responsibility.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                NavigationLink("Licenses and notices") {
+                    LicensesView()
+                }
             }
         }
         .onAppear { store.refreshPhotosAuthorization() }
@@ -166,8 +182,83 @@ struct ManagedSettingsView: View {
     private func driveDetail(_ info: DriveStore.DriveInfo) -> String {
         let managed = info.isManaged
             ? "Managed by My Data Pond" : "Not managed"
-        guard info.totalCapacity > 0 else { return managed }
-        return "\(PondFormat.byteSize(info.freeCapacity)) free of \(PondFormat.byteSize(info.totalCapacity)) · \(managed)"
+        guard let segments = capacitySegments(info) else { return managed }
+        return "\(PondFormat.byteSize(segments.usedBytes)) used of \(PondFormat.byteSize(segments.totalBytes)) · \(managed)"
+    }
+
+    /// REQ-DR-8: Managed bytes come from the index only for a
+    /// managed drive; an unmanaged drive's remote entries may
+    /// belong to a previously connected drive, so all of its
+    /// used space counts as Other.
+    private func capacitySegments(
+        _ info: DriveStore.DriveInfo
+    ) -> PondCapacitySegments? {
+        PondFormat.capacitySegments(
+            total: info.totalCapacity,
+            free: info.freeCapacity,
+            managed: info.isManaged
+                ? PondManagedIndex.managedRemoteBytes(store.entries)
+                : 0)
+    }
+
+    /// REQ-DR-8: segmented capacity bar like iOS storage —
+    /// Managed (app blue) / Other (gray) / Free (light track),
+    /// with a dot-and-size legend. Hidden when the total is
+    /// unknown; the status row's text remains.
+    @ViewBuilder
+    private func capacityRow(_ info: DriveStore.DriveInfo) -> some View {
+        if let segments = capacitySegments(info) {
+            VStack(alignment: .leading, spacing: 8) {
+                CapacityBar(segments: segments)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) { capacityLegend(segments) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        capacityLegend(segments)
+                    }
+                }
+                .font(.footnote)
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(capacityAccessibilityLabel(info, segments))
+        }
+    }
+
+    @ViewBuilder
+    private func capacityLegend(
+        _ segments: PondCapacitySegments
+    ) -> some View {
+        legendItem(
+            color: CapacityBar.managedColor,
+            text: "Managed \(PondFormat.byteSize(segments.managedBytes))")
+        legendItem(
+            color: CapacityBar.otherColor,
+            text: "Other \(PondFormat.byteSize(segments.otherBytes))")
+        legendItem(
+            color: CapacityBar.freeColor,
+            text: "Free \(PondFormat.byteSize(segments.freeBytes))")
+    }
+
+    private func legendItem(color: Color, text: String) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(color)
+                .frame(width: legendDotSize, height: legendDotSize)
+            Text(text)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func capacityAccessibilityLabel(
+        _ info: DriveStore.DriveInfo,
+        _ segments: PondCapacitySegments
+    ) -> String {
+        "\(info.name) storage: "
+            + "\(PondFormat.byteSize(segments.usedBytes)) used of "
+            + "\(PondFormat.byteSize(segments.totalBytes)). "
+            + "Managed \(PondFormat.byteSize(segments.managedBytes)), "
+            + "other \(PondFormat.byteSize(segments.otherBytes)), "
+            + "free \(PondFormat.byteSize(segments.freeBytes))."
     }
 
     @ViewBuilder
@@ -364,4 +455,78 @@ struct ManagedSettingsView: View {
             set: { if !$0 { store.errorMessage = nil } }
         )
     }
+
+    /// REQ-UI-4: marketing version + build, e.g. "1.0 (4)".
+    private static var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? "—"
+        return "\(version) (\(build))"
+    }
+}
+
+/// REQ-DR-8: the segmented bar itself. Height scales with
+/// Dynamic Type; segment widths are the PondCore fractions.
+private struct CapacityBar: View {
+    let segments: PondCapacitySegments
+
+    @ScaledMetric(relativeTo: .body) private var barHeight: CGFloat = 14
+
+    /// App blue, matching the icon (#002992).
+    static let managedColor = Color(
+        red: 0, green: 41.0 / 255.0, blue: 146.0 / 255.0)
+    static let otherColor = Color.gray
+    static let freeColor = Color.secondary.opacity(0.25)
+
+    var body: some View {
+        GeometryReader { geometry in
+            HStack(spacing: 0) {
+                Self.managedColor
+                    .frame(width: geometry.size.width
+                        * segments.managedFraction)
+                Self.otherColor
+                    .frame(width: geometry.size.width
+                        * segments.otherFraction)
+                Self.freeColor
+                    .frame(width: geometry.size.width
+                        * segments.freeFraction)
+            }
+        }
+        .frame(height: barHeight)
+        .clipShape(RoundedRectangle(cornerRadius: barHeight / 2))
+    }
+}
+
+/// REQ-UI-4: copyright and license notices. The app has zero
+/// third-party dependencies — Apple frameworks only — so the
+/// only notice is its own MIT license, matching the repo
+/// LICENSE.
+private struct LicensesView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("My Data Pond")
+                    .font(.headline)
+                Text("Copyright (c) 2026 Eric Lin")
+                Text("My Data Pond uses no third-party libraries. It is built only with Apple frameworks (SwiftUI, PhotoKit, Quick Look, CryptoKit) and its own PondCore package.")
+                    .foregroundStyle(.secondary)
+                Text("MIT License")
+                    .font(.headline)
+                Text(Self.mitLicenseText)
+                    .font(.callout)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+        .navigationTitle("Licenses and notices")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private static let mitLicenseText = """
+        Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+        """
 }

@@ -584,6 +584,20 @@ public enum PondManagedIndex {
         }.count
     }
 
+    /// REQ-DR-8: bytes the index accounts for on the connected
+    /// drive — each entry with a present remote copy counted
+    /// once at its recorded size (a Synced entry's local copy
+    /// adds nothing; a Missing remote copy is not on the drive).
+    /// Callers pass 0 managed for an unmanaged drive, whose
+    /// remote entries may belong to a previously connected one.
+    public static func managedRemoteBytes(
+        _ entries: [PondManagedEntry]
+    ) -> Int64 {
+        entries.reduce(0) { sum, entry in
+            entry.remotePresent ? sum + max(entry.size, 0) : sum
+        }
+    }
+
     private static func apply(
         _ scanned: PondScannedFile,
         to result: inout [PondManagedEntry],

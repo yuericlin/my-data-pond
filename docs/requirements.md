@@ -51,6 +51,17 @@ iPhone and iPad (iOS 17+).
 - **REQ-DR-7** The `.my-data-pond` folder never appears in listings,
   search, or folder pickers (explicit exclusion, case-insensitive —
   dotfile hiding is not guaranteed on FAT/exFAT).
+- **REQ-DR-8** Segmented capacity bar: Settings' USB Drive section
+  shows "used of total" plus a rounded bar like iOS storage —
+  Managed (app blue) / Other (gray) / Free (light track) — with a
+  dot-and-size legend that wraps at large Dynamic Type sizes and
+  an accessibility summary. Managed is the sum of index entries
+  with a present remote copy (each counted once), and only for a
+  managed drive (an unmanaged drive's remote entries may belong
+  to a previously connected drive, so all its used space is
+  Other); Other = used − Managed, clamped so stale sizes never
+  make it negative. The bar hides when total capacity is unknown.
+  (Segment math unit-tested in PondCore.)
 
 ## REQ-BR — Browse, search, sort, preview
 
@@ -134,6 +145,16 @@ authorization answer and the library is read through PhotoKit.
 - **REQ-UI-2** No hard-coded font sizes: semantic text styles /
   `@ScaledMetric` only, so Dynamic Type works.
 - **REQ-UI-3** Universal app: iPhone portrait, iPad all orientations.
+- **REQ-UI-4** About: Settings ends with an About section — Version
+  row (marketing version + build in parentheses, from the bundle),
+  a secondary callout disclaimer (independent app, not affiliated
+  with Apple or any drive manufacturer; files stay on the iPhone
+  and drive, no cloud, nothing sent anywhere; keep another copy
+  of important files, use at own responsibility), and a
+  "Licenses and notices" page with the copyright line matching
+  the repo LICENSE (MIT, Copyright (c) 2026 Eric Lin), the full
+  MIT text, and a note that there are no third-party libraries
+  (Apple frameworks and PondCore only).
 
 ## REQ-MI — Managed files index
 

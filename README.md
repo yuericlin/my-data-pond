@@ -25,7 +25,11 @@ NTFS drives do not mount on iPhone.
 
 ## Features
 
-- Browse the whole drive, with capacity and free-space display
+- Browse the whole drive; Settings shows a segmented capacity
+  bar (Managed / Other / Free, like iOS storage) with used-of-total
+- Settings ends with an About section: version, a short
+  disclaimer (no cloud, files stay on your iPhone and drive),
+  and licenses and notices
 - Recursive search within a folder, sort by name/date/size (folders first)
 - Quick Look preview for documents, photos, video, and more
 - Rename, move, delete (with confirmation), create folders

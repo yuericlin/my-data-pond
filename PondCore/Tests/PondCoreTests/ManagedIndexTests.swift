@@ -536,4 +536,21 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(
             backOn.first(where: { $0.id == "sy" })?.local?.sourceID, "docs")
     }
+
+    // REQ-DR-8: managed bytes on the drive count each present
+    // remote copy once; local-only and missing-remote entries
+    // add nothing.
+    func testREQ_DR_8_managedRemoteBytes() {
+        let here = location(path: "cat.jpg")
+        let gone = location(path: "cat.jpg", present: false)
+        let entries = [
+            entry(size: 100, local: here, remote: here),   // Synced: once
+            entry(size: 200, remote: here),                // Remote
+            entry(size: 400, local: here),                 // Local only
+            entry(size: 800, local: here, remote: gone),   // remote missing
+            entry(size: -50, remote: here),                // clamped
+        ]
+        XCTAssertEqual(PondManagedIndex.managedRemoteBytes(entries), 300)
+        XCTAssertEqual(PondManagedIndex.managedRemoteBytes([]), 0)
+    }
 }
