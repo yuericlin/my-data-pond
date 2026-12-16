@@ -9,7 +9,7 @@ import os
 import re
 import uuid
 
-MARKETING_VERSION = "1.0"
+MARKETING_VERSION = "1.0.5"
 CURRENT_PROJECT_VERSION = "5"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
