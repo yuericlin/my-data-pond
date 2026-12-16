@@ -21,6 +21,16 @@ public enum PondManagedDrive {
         return "name:\(name.lowercased())|\(totalCapacity)"
     }
 
+    /// REQ-DR-1: a connectable drive root is any folder NOT on
+    /// this device's internal storage — external USB volumes and
+    /// cloud folders are both acceptable; a folder on the iPhone
+    /// itself (volumeIsInternal) is rejected, since copying
+    /// "to the drive" would just copy within the phone.
+    /// Unknown (nil) is accepted: some providers omit the flag.
+    public static func isAcceptableDriveVolume(isInternal: Bool?) -> Bool {
+        isInternal != true
+    }
+
     /// Contents of `.my-data-pond/drive.json`.
     public struct Metadata: Codable, Equatable {
         public var driveID: String

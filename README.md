@@ -25,7 +25,11 @@ NTFS drives do not mount on iPhone.
 
 ## Features
 
-- Browse the whole drive, with capacity and free-space display
+- Browse the whole drive; Settings shows a segmented capacity
+  bar (Managed / Other / Free, like iOS storage) with used-of-total
+- Settings ends with an About section: version, a short
+  disclaimer (no cloud, files stay on your iPhone and drive),
+  and licenses and notices
 - Recursive search within a folder, sort by name/date/size (folders first)
 - Quick Look preview for documents, photos, video, and more
 - Rename, move, delete (with confirmation), create folders
@@ -55,7 +59,19 @@ NTFS drives do not mount on iPhone.
   multi-select actions — Copy to Drive, Move to Drive (removes the
   iPhone copy after the drive copy is verified), and Bring Back
   from Drive — one local and one remote copy at most, originals
-  stay in place unless you move them
+  stay in place unless you move them. Batch actions show a
+  progress card (files/bytes, current file, speed, time
+  remaining) with Pause/Cancel, processing files in the list's
+  current sort order, and an unfinished job can be
+  resumed next time — even after quitting the app or unplugging
+  the drive. Copy/Bring Back never hash (only Move verifies
+  before deleting), the destination folder is listed once per
+  job, upcoming Photos originals prefetch from iCloud 3 at a
+  time into a temp cache while earlier files write to the
+  drive (so download and USB overlap), and each run's
+  per-phase timing profile (copy, prefetch download, hash,
+  listing, job save, index, Photos, other) is shown in the
+  finish summary and Settings > About
 - Graceful handling when the drive is unplugged
 
 ## Build from source

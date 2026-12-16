@@ -17,8 +17,8 @@ struct ManagedFilesView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var searchText = ""
-    @State private var sortField: PondManagedSortField = .name
-    @State private var sortAscending = true
+    @State private var sortField: PondManagedSortField = .time
+    @State private var sortAscending = false
     @State private var limit = PondManagedIndex.pageSize
     @State private var selectedIDs: Set<String> = []
     @State private var previewAccessing: URL?
@@ -28,12 +28,18 @@ struct ManagedFilesView: View {
     /// Selection awaiting Move to Drive confirmation (REQ-MI-4:
     /// moving removes the iPhone copies, so it always confirms).
     @State private var pendingMoveIDs: Set<String>?
+    /// REQ-MI-13: list order captured when Move was tapped, so
+    /// the job processes files in the order shown then even if
+    /// the sort/search changes while confirming.
+    @State private var pendingMoveOrderIDs: [String] = []
+    @State private var pendingDeleteIDs: Set<String>?
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
     /// Drive connect flow, moved from the old Home view
     /// (REQ-UI-1): folder picker sheet + connect error alert.
     @State private var connectErrorMessage: String?
+    @ScaledMetric(relativeTo: .footnote) private var countDotSize: CGFloat = 8
 
     private enum ActiveSheet: Identifiable {
         case filter(PondManagedSortField)
@@ -50,13 +56,21 @@ struct ManagedFilesView: View {
     }
 
     private var filtered: [PondManagedEntry] {
+        // Missing (orphan) entries are never shown or counted.
         PondManagedIndex.sorted(
             PondManagedIndex.apply(
                 columnFilter,
-                to: PondManagedIndex.filter(store.entries, query: searchText)),
+                to: PondManagedIndex.filter(
+                    store.entries.filter { $0.status != .missing },
+                    query: searchText)),
             by: sortField,
             ascending: sortAscending)
     }
+
+    /// REQ-MI-13: full filtered+sorted list order (all filtered
+    /// entries, not just the visible page) handed to batch
+    /// actions so transfers process files in list order.
+    private var listOrderIDs: [String] { filtered.map(\.id) }
 
     private var page: PondManagedIndex.Page {
         PondManagedIndex.page(filtered, limit: limit)
@@ -83,10 +97,16 @@ struct ManagedFilesView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchField
+            capacityLine
+            driveBanner
+                .padding(.horizontal)
+                .padding(.top, 4)
             sortBar
+            countLine
             if !selectedIDs.isEmpty {
                 selectionBar
             }
+            transferCard
             list
         }
         .navigationTitle("Managed Files")
@@ -107,18 +127,22 @@ struct ManagedFilesView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .disabled(store.isBusy)
-                .accessibilityLabel("Refresh index")
+                .accessibilityLabel("Refresh")
             }
         }
         .overlay {
-            if store.isBusy {
-                ProgressView()
-                    .padding()
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            if store.isBusy && store.activeTransfer == nil {
+                VStack(spacing: 8) {
+                    ProgressView()
+                    Text(store.activityMessage ?? "Working…")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .refreshable { await store.refresh() }
-        .onAppear { store.refreshIfNeeded() }
+        .task { store.refreshIfNeeded() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 driveStore.recheck()
@@ -171,13 +195,56 @@ struct ManagedFilesView: View {
         ) {
             Button("Move \(pendingMoveCount) File(s) to Drive", role: .destructive) {
                 if let pendingMoveIDs {
-                    Task { await store.moveToDrive(selectedIDs: pendingMoveIDs) }
+                    let orderIDs = pendingMoveOrderIDs
+                    Task {
+                        await store.moveToDrive(
+                            selectedIDs: pendingMoveIDs, orderedIDs: orderIDs)
+                    }
                 }
                 pendingMoveIDs = nil
+                pendingMoveOrderIDs = []
             }
-            Button("Cancel", role: .cancel) { pendingMoveIDs = nil }
+            Button("Cancel", role: .cancel) {
+                pendingMoveIDs = nil
+                pendingMoveOrderIDs = []
+            }
         } message: {
             Text("\(pendingMoveCount) file(s) will be removed from this iPhone. They will remain on the drive, and you can bring them back later.")
+        }
+        .confirmationDialog(
+            "Delete?",
+            isPresented: Binding(
+                get: { pendingDeleteIDs != nil },
+                set: { if !$0 { pendingDeleteIDs = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete iPhone Only", role: .destructive) {
+                if let pendingDeleteIDs {
+                    let ids = pendingDeleteIDs
+                    selectedIDs = []
+                    Task {
+                        await store.deleteSelected(
+                            selectedIDs: ids, iPhoneOnly: true)
+                    }
+                }
+                pendingDeleteIDs = nil
+            }
+            Button("Delete Both", role: .destructive) {
+                if let pendingDeleteIDs {
+                    let ids = pendingDeleteIDs
+                    selectedIDs = []
+                    Task {
+                        await store.deleteSelected(
+                            selectedIDs: ids, iPhoneOnly: false)
+                    }
+                }
+                pendingDeleteIDs = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingDeleteIDs = nil
+            }
+        } message: {
+            Text("\(pendingDeleteIDs?.count ?? 0) file(s) selected. This cannot be undone.")
         }
     }
 
@@ -214,17 +281,22 @@ struct ManagedFilesView: View {
     private var sortBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(PondManagedSortField.allCases, id: \.self) { field in
-                    sortButton(field)
+                HStack(spacing: 0) {
+                    ForEach(PondManagedSortField.allCases, id: \.self) { field in
+                        sortButton(field)
+                    }
                 }
+                .padding(4)
+                .background(Color.secondary.opacity(0.15), in: Capsule())
+
                 if !columnFilter.isEmpty {
                     Button {
                         columnFilter = PondManagedFilter()
                     } label: {
-                        Label("Clear Filters", systemImage: "line.3.horizontal.decrease.circle.fill")
+                        Label("Clear", systemImage: "line.3.horizontal.decrease.circle.fill")
                             .font(.subheadline)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 10)
                             .background(Color.red.opacity(0.15), in: Capsule())
                             .foregroundStyle(Color.red)
                     }
@@ -254,7 +326,7 @@ struct ManagedFilesView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(
-            sortField == field ? Color.accentColor : Color.secondary.opacity(0.15),
+            sortField == field ? Color.accentColor : Color.clear,
             in: Capsule())
         .foregroundStyle(sortField == field ? Color.white : Color.primary)
         .contentShape(Capsule())
@@ -280,6 +352,246 @@ struct ManagedFilesView: View {
         .accessibilityAction(named: "Filter") { activeSheet = .filter(field) }
     }
 
+
+    /// REQ-DR-8: drive capacity in the main view too — name,
+    /// mini segmented bar, free of total. Hidden with no drive
+    /// connected (the banner covers that state).
+    @ViewBuilder
+    private var capacityLine: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            capacityRow(
+                icon: "iphone", name: "iPhone",
+                total: driveStore.localCapacity.total,
+                free: driveStore.localCapacity.free,
+                managed: PondManagedIndex.managedLocalBytes(store.entries))
+            if let info = store.connectedInfo {
+                capacityRow(
+                    icon: "externaldrive", name: info.name,
+                    total: info.totalCapacity,
+                    free: info.freeCapacity,
+                    managed: info.isManaged
+                        ? PondManagedIndex.managedRemoteBytes(store.entries)
+                        : 0)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private func capacityRow(
+        icon: String, name: String,
+        total: Int64, free: Int64, managed: Int64
+    ) -> some View {
+        if let segments = PondFormat.capacitySegments(
+            total: total, free: free, managed: managed) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                    Text(name)
+                        .fontWeight(.semibold)
+                    Spacer()
+                    Text("\(PondFormat.byteSize(segments.freeBytes)) free of \(PondFormat.byteSize(segments.totalBytes))")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.footnote)
+                CapacityBar(segments: segments)
+                HStack(spacing: 12) {
+                    legendDot(
+                        CapacityBar.managedColor,
+                        "Managed \(PondFormat.byteSize(segments.managedBytes))")
+                    legendDot(
+                        CapacityBar.otherColor,
+                        "Other \(PondFormat.byteSize(segments.otherBytes))")
+                    legendDot(
+                        CapacityBar.freeColor,
+                        "Free \(PondFormat.byteSize(segments.freeBytes))")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "\(name) storage: \(PondFormat.byteSize(segments.usedBytes)) used of \(PondFormat.byteSize(segments.totalBytes)), \(PondFormat.byteSize(segments.freeBytes)) free.")
+        }
+    }
+
+
+    private func legendDot(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: countDotSize, height: countDotSize)
+            Text(text)
+        }
+    }
+
+    /// Total + showing + status breakdown counts, always
+    /// visible (not only during selection).
+    private var countLine: some View {
+        let visible = store.entries.filter { $0.status != .missing }
+        let counts = Dictionary(
+            grouping: visible, by: \.status
+        ).mapValues(\.count)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("\(visible.count) files · Showing \(page.visible.count) of \(page.total)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            HStack(spacing: 12) {
+                ForEach(PondManagedStatus.allCases.filter {
+                    $0 != .missing
+                        && (store.connectedInfo != nil || $0 == .local)
+                }, id: \.self) { status in
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(pillColor(status))
+                            .frame(
+                                width: countDotSize,
+                                height: countDotSize)
+                        Text("\(status.label) \(counts[status] ?? 0)")
+                            .monospacedDigit()
+                    }
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: - Transfer progress / resume (REQ-MI-13)
+
+    /// Progress card for a running job: action, byte bar,
+    /// files/bytes counts, current file with thumbnail, speed
+    /// and ETA, failed/skipped so far, Pause/Cancel. Pause and
+    /// Cancel take effect after the current file finishes.
+    @ViewBuilder
+    private var transferCard: some View {
+        if let active = store.activeTransfer {
+            let job = active.job
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label(job.action.label, systemImage: "arrow.up.arrow.down")
+                        .font(.headline)
+                    Spacer()
+                    Text("\(Int((job.fractionComplete * 100).rounded()))%")
+                        .font(.headline)
+                        .monospacedDigit()
+                }
+                ProgressView(value: job.fractionComplete)
+                Text("\(job.processedFiles) of \(job.totalFiles) files · \(PondFormat.byteSize(job.processedBytes)) of \(PondFormat.byteSize(job.totalBytes))")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                if let current = active.currentEntry {
+                    HStack(spacing: 10) {
+                        ManagedThumbnailView(entry: current)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(current.name)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                            Text(PondFormat.byteSize(current.size))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                }
+                if active.currentFetchingFromiCloud {
+                    // REQ-MI-15: current original fetching from
+                    // iCloud — why a session can be slow.
+                    Label(
+                        "Fetching from iCloud…",
+                        systemImage: "icloud.and.arrow.down")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 12) {
+                    if let rate = active.rate.bytesPerSecond {
+                        Text("\(PondFormat.byteSize(Int64(rate)))/s")
+                            .monospacedDigit()
+                    }
+                    if let eta = active.rate.etaText(
+                        remainingBytes: job.remainingBytes) {
+                        Text(eta)
+                    }
+                    if job.failedCount > 0 {
+                        Text("\(job.failedCount) failed")
+                            .foregroundStyle(.red)
+                    }
+                    if job.skippedCount > 0 {
+                        Text("\(job.skippedCount) skipped")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .font(.footnote)
+                HStack(spacing: 12) {
+                    Button {
+                        store.pauseTransfer()
+                    } label: {
+                        Label(
+                            active.pauseRequested ? "Pausing…" : "Pause",
+                            systemImage: "pause.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(active.pauseRequested || active.cancelRequested)
+                    Button(role: .destructive) {
+                        store.cancelTransfer()
+                    } label: {
+                        Label(
+                            active.cancelRequested ? "Cancelling…" : "Cancel",
+                            systemImage: "xmark.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(active.cancelRequested)
+                }
+                Text("Pause or cancel takes effect after the current file finishes. Completed files are kept.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding()
+            .background(
+                Color.secondary.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+    }
+
+    /// Paused/unfinished job banner: Resume when its drive is
+    /// connected, guidance otherwise; Discard always available.
+    @ViewBuilder
+    private var resumeBanner: some View {
+        if store.activeTransfer == nil, let job = store.pendingJob {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(
+                    store.canResumePendingJob
+                        ? "Resume \(job.action.label) — \(job.remainingFiles) file(s) remaining (\(job.processedFiles) of \(job.totalFiles) done)."
+                        : "\(job.action.label) is paused with \(job.remainingFiles) file(s) remaining. Connect \(job.driveName) to resume.",
+                    systemImage: "pause.circle")
+                    .font(.footnote)
+                HStack(spacing: 12) {
+                    Button("Resume") {
+                        Task { await store.resumePendingJob() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!store.canResumePendingJob || store.isBusy)
+                    Button("Discard", role: .destructive) {
+                        store.discardPendingJob()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isBusy)
+                }
+            }
+        }
+    }
+
     /// REQ-MI-8: selection count, Select All (all filtered files,
     /// not just the visible page), Clear, and the three batch
     /// actions with eligible counts.
@@ -299,48 +611,113 @@ struct ManagedFilesView: View {
                 }
                 .font(.subheadline)
             }
-            HStack(spacing: 12) {
+            // One pill split Copy | Move, one pill Bring Back.
+            HStack(spacing: 0) {
                 Button {
-                    Task { await store.copyToDrive(selectedIDs: selectedIDs) }
+                    let orderIDs = listOrderIDs
+                    Task {
+                        await store.copyToDrive(
+                            selectedIDs: selectedIDs, orderedIDs: orderIDs)
+                    }
                 } label: {
-                    Label("Copy to Drive \(copyCount)", systemImage: "arrow.up.doc")
-                        .frame(maxWidth: .infinity)
+                    actionLabel(
+                        from: "iphone", to: "externaldrive",
+                        title: "Copy")
+                        .background(
+                            Color.accentColor,
+                            in: Capsule())
+                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(copyCount == 0 || store.isBusy || !store.isDriveManaged)
+                .opacity(copyCount == 0 || store.isBusy || !store.isDriveManaged ? 0.4 : 1)
+                .accessibilityLabel("Copy to Drive \(copyCount)")
 
-                Button {
-                    Task { await store.bringBack(selectedIDs: selectedIDs) }
+                Button(role: .destructive) {
+                    pendingMoveIDs = selectedIDs
+                    pendingMoveOrderIDs = listOrderIDs
                 } label: {
-                    Label("Bring Back \(bringBackCount)", systemImage: "arrow.down.doc")
-                        .frame(maxWidth: .infinity)
+                    actionLabel(
+                        from: "iphone", to: "externaldrive",
+                        title: "Move")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
+                .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
+                .opacity(moveCount == 0 || store.isBusy || !store.isDriveManaged ? 0.4 : 1)
+                .accessibilityLabel("Move to Drive \(moveCount)")
+            }
+            .padding(4)
+            .background(Color.secondary.opacity(0.15), in: Capsule())
+
+            HStack(spacing: 8) {
+                Button {
+                    let orderIDs = listOrderIDs
+                    Task {
+                        await store.bringBack(
+                            selectedIDs: selectedIDs, orderedIDs: orderIDs)
+                    }
+                } label: {
+                    actionLabel(
+                        from: "iphone", to: "externaldrive",
+                        title: "Retrieve", arrow: "arrow.left")
+                }
+                .buttonStyle(.plain)
+                .padding(4)
+                .background(Color.secondary.opacity(0.15), in: Capsule())
                 .disabled(bringBackCount == 0 || store.isBusy || !store.isDriveConnected)
-            }
-            Button(role: .destructive) {
-                pendingMoveIDs = selectedIDs
-            } label: {
-                Label("Move to Drive \(moveCount)", systemImage: "arrow.up.doc.fill")
+                .opacity(bringBackCount == 0 || store.isBusy || !store.isDriveConnected ? 0.4 : 1)
+                .accessibilityLabel("Retrieve from Drive \(bringBackCount)")
+
+                Button(role: .destructive) {
+                    pendingDeleteIDs = selectedIDs
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash")
+                        Text("Delete")
+                            .fontWeight(.semibold)
+                    }
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+                .padding(4)
+                .background(Color.red.opacity(0.15), in: Capsule())
+                .disabled(store.isBusy)
+                .accessibilityLabel("Delete \(selectedIDs.count)")
             }
-            .buttonStyle(.bordered)
-            .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
-            Text("Copy to Drive copies Local files to the drive's MyDataPond folder; Bring Back copies Remote files to the iPhone MyDataPond folder. Move to Drive also removes the iPhone copy. Ineligible files are skipped.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(Color.secondary.opacity(0.08))
     }
 
+    /// Direction icons instead of wording: source device, arrow,
+    /// destination device, action name. No count — the selection
+    /// count above already shows it (VoiceOver labels keep the
+    /// eligible count).
+    private func actionLabel(
+        from source: String, to destination: String,
+        title: String, arrow: String = "arrow.right"
+    ) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: source)
+            Image(systemName: arrow)
+                .font(.caption)
+            Image(systemName: destination)
+            Text(title)
+                .fontWeight(.semibold)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
     // MARK: - List
 
     private var list: some View {
         List {
+            resumeBanner
             photosBanner
-            driveBanner
 
             if page.total == 0 && !store.isBusy {
                 Text(searchText.isEmpty && columnFilter.isEmpty
@@ -374,6 +751,7 @@ struct ManagedFilesView: View {
             }
         }
         .listStyle(.plain)
+        .refreshable { await store.refresh() }
     }
 
     // MARK: - Drive banners (REQ-UI-1)
@@ -394,17 +772,16 @@ struct ManagedFilesView: View {
                 Button("Connect Drive") { activeSheet = .folderPicker }
                     .buttonStyle(.borderedProminent)
             }
-        case .unavailable(let name):
-            VStack(alignment: .leading, spacing: 6) {
-                Label("\(name) is not connected — showing local files and last known drive state. Plug the drive back in, or select it again.",
-                      systemImage: "externaldrive.badge.xmark")
-                    .font(.footnote)
+        case .unavailable:
+            HStack(spacing: 12) {
+                Image(systemName: "externaldrive.badge.xmark")
                     .foregroundStyle(.secondary)
+                    .accessibilityLabel("Drive not connected")
                 Button("Select Drive Again") { activeSheet = .folderPicker }
                     .buttonStyle(.borderedProminent)
             }
         case .connected(let info) where !info.isManaged:
-            Label("This drive is not managed yet. Use Manage Drive in settings (gear, top left) to copy or move files to it and keep its index.",
+            Label("This drive is not managed yet. Use Manage Drive in settings (gear, top left) to copy or move files to it.",
                   systemImage: "externaldrive")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -437,7 +814,7 @@ struct ManagedFilesView: View {
             switch store.photosAuthorization {
             case .notDetermined:
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Photos is a managed source, but MyDataPond does not have access yet. Allow access to index your photos and videos here.",
+                    Label("MyDataPond does not have Photos access yet. Allow access to show your photos and videos here.",
                           systemImage: "photo.on.rectangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -448,7 +825,7 @@ struct ManagedFilesView: View {
                 }
             case .denied, .restricted:
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Photos access is denied, so Photos items cannot be indexed. Allow it in Settings, or turn Photos off in Managed Files settings.",
+                    Label("Photos access is denied, so photos cannot be shown here. Allow it in Settings, or turn Photos off in Managed Files settings.",
                           systemImage: "photo.on.rectangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -460,7 +837,7 @@ struct ManagedFilesView: View {
                     .buttonStyle(.bordered)
                 }
             case .limited:
-                Label("Limited Photos access — only the photos you selected are indexed.",
+                Label("Limited Photos access — only the photos you selected are shown.",
                       systemImage: "photo.on.rectangle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -474,8 +851,12 @@ struct ManagedFilesView: View {
 
     private func row(for entry: PondManagedEntry) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            // REQ-MI-12: thumbnail at the left of the row.
+            // REQ-MI-12: thumbnail at the left of the row;
+            // tapping it previews instead of selecting.
             ManagedThumbnailView(entry: entry)
+                .contentShape(Rectangle())
+                .onTapGesture { preview(entry) }
+                .accessibilityLabel("Preview \(entry.name)")
 
             Image(systemName: selectedIDs.contains(entry.id)
                 ? "checkmark.circle.fill" : "circle")
@@ -488,7 +869,7 @@ struct ManagedFilesView: View {
                 Text(entry.name)
                     .font(.body)
                     .lineLimit(2)
-                Text("\(entry.typeLabel) · \(PondFormat.byteSize(entry.size)) · \(entry.modified.formatted(date: .abbreviated, time: .shortened))")
+                Text("\(entry.typeLabel) · \(PondFormat.byteSize(entry.size)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text(entry.locationText)
@@ -526,7 +907,11 @@ struct ManagedFilesView: View {
     private func menuItems(for entry: PondManagedEntry) -> some View {
         if entry.canCopyToDrive {
             Button {
-                Task { await store.copyToDrive(selectedIDs: [entry.id]) }
+                let orderIDs = listOrderIDs
+                Task {
+                    await store.copyToDrive(
+                        selectedIDs: [entry.id], orderedIDs: orderIDs)
+                }
             } label: {
                 Label("Copy to Drive", systemImage: "arrow.up.doc")
             }
@@ -535,6 +920,7 @@ struct ManagedFilesView: View {
         if entry.canMoveToDrive {
             Button(role: .destructive) {
                 pendingMoveIDs = [entry.id]
+                pendingMoveOrderIDs = listOrderIDs
             } label: {
                 Label("Move to Drive", systemImage: "arrow.up.doc.fill")
             }
@@ -542,9 +928,13 @@ struct ManagedFilesView: View {
         }
         if entry.canBringBack {
             Button {
-                Task { await store.bringBack(selectedIDs: [entry.id]) }
+                let orderIDs = listOrderIDs
+                Task {
+                    await store.bringBack(
+                        selectedIDs: [entry.id], orderedIDs: orderIDs)
+                }
             } label: {
-                Label("Bring Back from Drive", systemImage: "arrow.down.doc")
+                Label("Retrieve from Drive", systemImage: "arrow.down.doc")
             }
             .disabled(!store.isDriveConnected || store.isBusy)
         }
@@ -620,7 +1010,7 @@ struct ManagedFilesView: View {
     private var alertMessage: String {
         switch activeAlert {
         case .managePrompt:
-            return "Creates a hidden .my-data-pond folder on the drive so My Data Pond recognizes and manages it. Your files are not changed."
+            return "My Data Pond will recognize this drive and manage files on it. Your files are not changed."
         case .connectError: return connectErrorMessage ?? ""
         case .summary: return store.summaryMessage ?? ""
         case .error: return store.errorMessage ?? ""
@@ -766,29 +1156,17 @@ private struct ManagedThumbnailView: View {
         // for most assets, and the icon covers the rest.
         if entry.localPresent, entry.local?.kind == .photos,
            let assetID = entry.local?.sourceID {
-            let fetched = PHAsset.fetchAssets(
-                withLocalIdentifiers: [assetID], options: nil)
-            guard let asset = fetched.firstObject else { return }
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .opportunistic
-            options.resizeMode = .fast
-            options.isNetworkAccessAllowed = false
-            PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: CGSize(
-                    width: side * displayScale,
-                    height: side * displayScale),
-                contentMode: .aspectFill,
-                options: options
-            ) { result, _ in
-                // Opportunistic: degraded first, then final.
-                guard let result else { return }
-                Task { @MainActor in
-                    guard loadedKey == key else { return }
-                    image = result
-                    ManagedThumbnailCache.shared.setObject(
-                        result, forKey: key as NSString)
-                }
+            let targetSize = CGSize(
+                width: side * displayScale,
+                height: side * displayScale)
+            Task {
+                guard let result = await ManagedThumbnailLoader
+                    .photoThumbnail(assetID: assetID, targetSize: targetSize),
+                      loadedKey == key
+                else { return }
+                image = result
+                ManagedThumbnailCache.shared.setObject(
+                    result, forKey: key as NSString)
             }
             return
         }
@@ -796,22 +1174,64 @@ private struct ManagedThumbnailView: View {
         guard PondMedia.hasThumbnail(forFileName: entry.name),
               let target = store.previewTarget(for: entry)
         else { return }
-        let request = QLThumbnailGenerator.Request(
-            fileAt: target.url,
-            size: CGSize(width: side, height: side),
-            scale: displayScale,
-            representationTypes: .thumbnail)
-        QLThumbnailGenerator.shared.generateRepresentations(for: request) {
-            representation, _, _ in
-            let result = representation?.uiImage
-            Task { @MainActor in
-                target.accessing?.stopAccessingSecurityScopedResource()
-                guard loadedKey == key, let result else { return }
-                image = result
-                ManagedThumbnailCache.shared.setObject(
-                    result, forKey: key as NSString)
+        let size = CGSize(width: side, height: side)
+        let scale = displayScale
+        Task {
+            let result = await ManagedThumbnailLoader.fileThumbnail(
+                url: target.url, size: size, scale: scale)
+            target.accessing?.stopAccessingSecurityScopedResource()
+            guard loadedKey == key, let result else { return }
+            image = result
+            ManagedThumbnailCache.shared.setObject(
+                result, forKey: key as NSString)
+        }
+    }
+}
+
+
+/// Non-isolated thumbnail fetching. The PhotoKit/QuickLook
+/// completion handlers must NOT be inferred @MainActor (load()
+/// is @MainActor): QuickLook calls back on its own queue and
+/// the runtime isolation check crashes
+/// (_dispatch_assert_queue_fail, seen on device 2026-12-16).
+/// These helpers run off the main actor and only resume a
+/// continuation; the view hops back to @MainActor to set state.
+private enum ManagedThumbnailLoader {
+    nonisolated static func photoThumbnail(
+        assetID: String, targetSize: CGSize
+    ) async -> UIImage? {
+        let fetched = PHAsset.fetchAssets(
+            withLocalIdentifiers: [assetID], options: nil)
+        guard let asset = fetched.firstObject else { return nil }
+        let options = PHImageRequestOptions()
+        // Single final callback (not opportunistic degraded+final)
+        // so the continuation resumes exactly once.
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = false
+        return await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: targetSize,
+                contentMode: .aspectFill,
+                options: options
+            ) { @Sendable result, _ in
+                continuation.resume(returning: result)
             }
         }
+    }
+
+    nonisolated static func fileThumbnail(
+        url: URL, size: CGSize, scale: CGFloat
+    ) async -> UIImage? {
+        let request = QLThumbnailGenerator.Request(
+            fileAt: url,
+            size: size,
+            scale: scale,
+            representationTypes: .thumbnail)
+        let representation = try? await QLThumbnailGenerator.shared
+            .generateBestRepresentation(for: request)
+        return representation?.uiImage
     }
 }
 
@@ -964,7 +1384,7 @@ private struct ManagedFilterSheet: View {
         case .status:
             checklist(
                 title: "Status",
-                options: PondManagedStatus.allCases.map { status in
+                options: PondManagedStatus.allCases.filter { $0 != .missing }.map { status in
                     (label: status.label,
                      count: entries.filter { $0.status == status }.count)
                 },

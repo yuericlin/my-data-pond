@@ -6,7 +6,19 @@ public enum PondNaming {
     /// name is not an extension). Comparison is case-insensitive because
     /// FAT/exFAT volumes are case-insensitive.
     public static func uniqueName(for name: String, isDirectory: Bool, existing: Set<String>) -> String {
-        let taken = Set(existing.map { $0.lowercased() })
+        uniqueName(
+            for: name, isDirectory: isDirectory,
+            existingLowercased: Set(existing.map { $0.lowercased() }))
+    }
+
+    /// Same, against a caller-cached set of already-lowercased
+    /// names (REQ-MI-13): batch transfers cache the destination
+    /// listing once per job, so picking each name is O(1) instead
+    /// of re-lowercasing the whole folder per file.
+    public static func uniqueName(
+        for name: String, isDirectory: Bool,
+        existingLowercased taken: Set<String>
+    ) -> String {
         if !taken.contains(name.lowercased()) {
             return name
         }

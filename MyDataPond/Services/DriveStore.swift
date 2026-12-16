@@ -58,6 +58,21 @@ final class DriveStore: ObservableObject {
         return root
     }
 
+    /// iPhone internal storage capacity (total, free).
+    var localCapacity: (total: Int64, free: Int64) {
+        let values = try? localRoot.resourceValues(forKeys: [
+            .volumeTotalCapacityKey,
+            .volumeAvailableCapacityKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+        ])
+        let total = Int64(values?.volumeTotalCapacity ?? 0)
+        let free = PondFormat.freeCapacity(candidates: [
+            values?.volumeAvailableCapacity.map(Int64.init),
+            values?.volumeAvailableCapacityForImportantUsage,
+        ])
+        return (total, free)
+    }
+
     // MARK: - Connect / forget
 
     /// Called with the folder URL the user picked. Throws a user-readable
@@ -65,6 +80,14 @@ final class DriveStore: ObservableObject {
     func connect(to pickedURL: URL) throws {
         guard pickedURL.startAccessingSecurityScopedResource() else {
             throw PondError.message("iOS did not grant access to that folder. Please try selecting the drive again.")
+        }
+        // REQ-DR-1: reject folders on this iPhone's internal
+        // storage; external USB and cloud folders are fine.
+        let isInternal = (try? pickedURL.resourceValues(
+            forKeys: [.volumeIsInternalKey]))?.volumeIsInternal
+        guard PondManagedDrive.isAcceptableDriveVolume(isInternal: isInternal) else {
+            pickedURL.stopAccessingSecurityScopedResource()
+            throw PondError.message("That folder is on this iPhone. Connect your USB drive and select its root folder instead.")
         }
         do {
             let bookmark = try pickedURL.bookmarkData(
@@ -139,6 +162,18 @@ final class DriveStore: ObservableObject {
         guard FileManager.default.fileExists(atPath: url.path) else {
             url.stopAccessingSecurityScopedResource()
             state = .unavailable(name: savedName)
+            return
+        }
+        // REQ-DR-1: a saved root on internal storage (picked
+        // before this validation existed) is dropped, not
+        // reconnected — the user reconnects the real drive.
+        let isInternal = (try? url.resourceValues(
+            forKeys: [.volumeIsInternalKey]))?.volumeIsInternal
+        guard PondManagedDrive.isAcceptableDriveVolume(isInternal: isInternal) else {
+            url.stopAccessingSecurityScopedResource()
+            defaults.removeObject(forKey: bookmarkKey)
+            defaults.removeObject(forKey: driveNameKey)
+            state = .noDrive
             return
         }
         if isStale, let refreshed = try? url.bookmarkData(

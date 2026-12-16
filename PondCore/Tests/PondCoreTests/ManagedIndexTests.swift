@@ -100,8 +100,9 @@ final class ManagedIndexTests: XCTestCase {
                 local: location(path: "cat.jpg"),
                 remote: location(kind: .pickedFolder, sourceID: "s1", root: "Photos", path: "Photos/cat.jpg"))])
         let data = try PondManagedIndex.encode(file)
-        // Spacing-agnostic: pretty-print colon spacing differs
-        // between Apple and Linux Foundation versions.
+        // Compact encoding (REQ-MI-13 performance): no pretty
+        // printing; checkpoints write this every 50 files.
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\n"))
         let object = try JSONSerialization.jsonObject(with: data)
         XCTAssertEqual((object as? [String: Any])?["version"] as? Int, 1)
         let decoded = PondManagedIndex.decode(data)
@@ -141,6 +142,128 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(PondManagedIndex.merge(local: [plainLocal], remote: [other]).count, 2)
     }
 
+
+
+
+    // Orphan cleanup: neither-side entries are removed when
+    // both sides were scanned; kept without a drive scan.
+    func testOrphanCleanup() {
+        let orphan = entry(
+            id: "o", local: location(path: "gone.jpg"),
+            remote: location(path: "gone.jpg"))
+        let kept = entry(id: "k", local: location(path: "here.jpg"))
+        let scanned = [PondScannedFile(
+            side: .local, location: location(path: "here.jpg"),
+            name: "here.jpg", size: 100,
+            modified: Date(timeIntervalSince1970: 1_699_000_000),
+            type: "jpg")]
+        let withDrive = PondManagedIndex.reconcile(
+            entries: [orphan, kept],
+            scannedLocal: scanned, scannedRemote: [],
+            remoteScanned: true, activeSourceIDs: [], now: now)
+        XCTAssertEqual(withDrive.map(\.id), ["k"])
+        let noDrive = PondManagedIndex.reconcile(
+            entries: [orphan, kept],
+            scannedLocal: scanned, scannedRemote: [],
+            remoteScanned: false, activeSourceIDs: [], now: now)
+        XCTAssertEqual(Set(noDrive.map(\.id)), ["o", "k"])
+    }
+
+    // REQ-MI-1: split indexes — local index stores only local
+    // info, drive index only drive info; Synced is derived by
+    // merging (same identity in both).
+    func testREQ_MI_1_splitIndexes() {
+        let synced = entry(
+            id: "s", name: "cat.jpg",
+            local: location(path: "cat.jpg"),
+            remote: location(path: "cat.jpg"))
+        let localOnlyEntry = entry(
+            id: "l", name: "dog.jpg", size: 200,
+            local: location(path: "dog.jpg"))
+        let remoteOnlyEntry = entry(
+            id: "r", name: "bird.jpg", size: 300,
+            remote: location(path: "bird.jpg"))
+        let all = [synced, localOnlyEntry, remoteOnlyEntry]
+
+        let localIndex = PondManagedIndex.localOnly(all)
+        XCTAssertEqual(Set(localIndex.map(\.id)), ["s", "l"])
+        XCTAssertTrue(localIndex.allSatisfy { $0.remote == nil })
+        XCTAssertTrue(localIndex.allSatisfy { $0.local != nil })
+
+        let driveIndex = PondManagedIndex.remoteOnly(all)
+        XCTAssertEqual(Set(driveIndex.map(\.id)), ["s", "r"])
+        XCTAssertTrue(driveIndex.allSatisfy { $0.local == nil })
+        XCTAssertTrue(driveIndex.allSatisfy { $0.remote != nil })
+
+        // No drive: local index alone shows no Remote entries.
+        XCTAssertFalse(localIndex.contains { $0.status == .remote })
+
+        // Merging the split indexes derives Synced again.
+        let merged = PondManagedIndex.merge(
+            local: localIndex, remote: driveIndex)
+        XCTAssertEqual(merged.count, 3)
+        XCTAssertEqual(
+            merged.first { $0.id == "s" }?.status, .synced)
+        XCTAssertEqual(
+            merged.first { $0.id == "l" }?.status, .local)
+        XCTAssertEqual(
+            merged.first { $0.id == "r" }?.status, .remote)
+    }
+
+    // REQ-MI-6 regression (2026-12-16): a Synced Photos entry
+    // plus a Remote-only duplicate sharing the same drive slot
+    // (drive-index merge under a different modified time) must
+    // collapse to one Synced entry — no orphan duplicates.
+    func testREQ_MI_6_dedupeSameSlot() {
+        let photos = location(
+            kind: .photos, sourceID: "asset-1", root: "Photos",
+            path: "cat.jpg")
+        let drive = location(path: "cat.jpg")
+        let synced = entry(
+            id: "a", modified: 1_699_000_000,
+            local: photos, remote: drive)
+        // Same drive slot, export-time modified: isSameFile
+        // alone would NOT match these.
+        let duplicate = entry(
+            id: "b", modified: 1_700_000_000, remote: drive)
+        let deduped = PondManagedIndex.dedupeSameSlot([synced, duplicate])
+        XCTAssertEqual(deduped.count, 1)
+        XCTAssertEqual(deduped.first?.status, .synced)
+        XCTAssertEqual(deduped.first?.local?.kind, .photos)
+
+        // Merge path: drive index brings the duplicate back.
+        let merged = PondManagedIndex.merge(
+            local: [synced], remote: [duplicate])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.status, .synced)
+
+        // Reconcile path: rescan finds both slots once; the
+        // duplicate does not survive as Remote.
+        let scannedLocal = PondScannedFile(
+            side: .local, location: photos, name: "cat.jpg",
+            size: 100, created: nil,
+            modified: Date(timeIntervalSince1970: 1_699_000_000),
+            type: "jpg", sha256: nil)
+        let scannedRemote = PondScannedFile(
+            side: .remote, location: drive, name: "cat.jpg",
+            size: 100, created: nil,
+            modified: Date(timeIntervalSince1970: 1_700_000_000),
+            type: "jpg", sha256: nil)
+        let reconciled = PondManagedIndex.reconcile(
+            entries: [synced, duplicate],
+            scannedLocal: [scannedLocal],
+            scannedRemote: [scannedRemote],
+            remoteScanned: true,
+            activeSourceIDs: [], now: now)
+        XCTAssertEqual(reconciled.count, 1)
+        XCTAssertEqual(reconciled.first?.status, .synced)
+
+        // Different slots stay separate entries.
+        let other = entry(id: "c", remote: location(path: "dog.jpg"))
+        XCTAssertEqual(
+            PondManagedIndex.dedupeSameSlot([synced, other]).count, 2)
+    }
+
     // REQ-MI-6: reconcile marks vanished copies Missing, keeps
     // disconnected-drive state, and drops removed sources.
     func testREQ_MI_6_reconcile() {
@@ -148,8 +271,9 @@ final class ManagedIndexTests: XCTestCase {
         let vanished = PondManagedIndex.reconcile(
             entries: [known], scannedLocal: [], scannedRemote: [],
             remoteScanned: true, activeSourceIDs: [], now: now)
-        XCTAssertEqual(vanished.count, 1)
-        XCTAssertEqual(vanished.first?.status, .missing)
+        // Orphan cleanup: found on neither side with both
+        // scanned -> removed, not shown as Missing.
+        XCTAssertEqual(vanished.count, 0)
 
         // Drive not connected: remote state is preserved.
         let offline = PondManagedIndex.reconcile(
@@ -262,6 +386,48 @@ final class ManagedIndexTests: XCTestCase {
             PondManagedIndex.moveToDriveEligible(all, selectedIDs: ["r", "m"]).count, 0)
         XCTAssertEqual(
             PondManagedIndex.bringBackEligible(all, selectedIDs: ["l", "s"]).count, 0)
+    }
+
+    // REQ-MI-13: batch transfers process files in Managed Files
+    // list order (the full filtered+sorted sequence handed in as
+    // orderedIDs), not index order. Eligible entries missing
+    // from the sequence keep index order after sequenced ones;
+    // ineligible/unselected entries never appear.
+    func testREQ_MI_13_listOrderProcessing() {
+        let here = location(path: "x")
+        // Index order a, b, c, d (all Local) + synced s.
+        let all = [
+            entry(id: "a", local: here),
+            entry(id: "b", local: here),
+            entry(id: "c", local: here),
+            entry(id: "d", local: here),
+            entry(id: "s", local: here, remote: here),
+        ]
+        let selected: Set<String> = ["a", "b", "c", "d", "s"]
+        // List showed c, a, s, b (d selected then filtered out):
+        // Copy takes c, a, b in list order, then d appended;
+        // s is ineligible for Copy despite being sequenced.
+        XCTAssertEqual(
+            PondManagedIndex.copyToDriveEligible(
+                all, selectedIDs: selected,
+                orderedIDs: ["c", "a", "s", "b"]).map(\.id),
+            ["c", "a", "b", "d"])
+        // Move includes s at its list position.
+        XCTAssertEqual(
+            PondManagedIndex.moveToDriveEligible(
+                all, selectedIDs: selected,
+                orderedIDs: ["c", "a", "s", "b"]).map(\.id),
+            ["c", "a", "s", "b", "d"])
+        // No sequence (single context-menu action): index order.
+        XCTAssertEqual(
+            PondManagedIndex.copyToDriveEligible(
+                all, selectedIDs: selected).map(\.id),
+            ["a", "b", "c", "d"])
+        // Duplicate IDs in the sequence keep first position.
+        XCTAssertEqual(
+            PondManagedIndex.inListOrder(
+                Array(all.prefix(3)), orderedIDs: ["b", "b", "a"]).map(\.id),
+            ["b", "a", "c"])
     }
 
     // REQ-MI-9: long-press column filters, AND-combined; empty
@@ -493,5 +659,22 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(backOn.first(where: { $0.id == "sy" })?.status, .synced)
         XCTAssertEqual(
             backOn.first(where: { $0.id == "sy" })?.local?.sourceID, "docs")
+    }
+
+    // REQ-DR-8: managed bytes on the drive count each present
+    // remote copy once; local-only and missing-remote entries
+    // add nothing.
+    func testREQ_DR_8_managedRemoteBytes() {
+        let here = location(path: "cat.jpg")
+        let gone = location(path: "cat.jpg", present: false)
+        let entries = [
+            entry(size: 100, local: here, remote: here),   // Synced: once
+            entry(size: 200, remote: here),                // Remote
+            entry(size: 400, local: here),                 // Local only
+            entry(size: 800, local: here, remote: gone),   // remote missing
+            entry(size: -50, remote: here),                // clamped
+        ]
+        XCTAssertEqual(PondManagedIndex.managedRemoteBytes(entries), 300)
+        XCTAssertEqual(PondManagedIndex.managedRemoteBytes([]), 0)
     }
 }

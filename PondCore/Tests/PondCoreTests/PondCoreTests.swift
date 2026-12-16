@@ -69,6 +69,21 @@ final class PondCoreTests: XCTestCase {
         )
     }
 
+    // REQ-MI-13: the cached-lowercased variant used by batch
+    // transfers matches the plain one, case-insensitively.
+    func testREQ_CP_2_uniqueNameLowercasedCache() {
+        XCTAssertEqual(
+            PondNaming.uniqueName(
+                for: "a.txt", isDirectory: false,
+                existingLowercased: ["a.txt", "a 2.txt"]),
+            "a 3.txt")
+        XCTAssertEqual(
+            PondNaming.uniqueName(
+                for: "B.txt", isDirectory: false,
+                existingLowercased: ["a.txt"]),
+            "B.txt")
+    }
+
     func testREQ_CP_2_uniqueNameFolderAndExtensionless() {
         XCTAssertEqual(
             PondNaming.uniqueName(for: "My.Folder", isDirectory: true, existing: ["My.Folder"]),
@@ -102,6 +117,12 @@ final class PondCoreTests: XCTestCase {
         XCTAssertEqual(PondFormat.byteSize(1500), "1.5 KB")
         XCTAssertEqual(PondFormat.byteSize(2_000_000_000), "2 GB")
         XCTAssertEqual(PondFormat.byteSize(64_000_000_000), "64 GB")
+    }
+
+    func testREQ_DR_1_rejectInternalVolume() {
+        XCTAssertFalse(PondManagedDrive.isAcceptableDriveVolume(isInternal: true))
+        XCTAssertTrue(PondManagedDrive.isAcceptableDriveVolume(isInternal: false))
+        XCTAssertTrue(PondManagedDrive.isAcceptableDriveVolume(isInternal: nil))
     }
 
     // REQ-DR-3 regression: important-usage reading is 0 on external
@@ -172,5 +193,45 @@ final class PondCoreTests: XCTestCase {
         XCTAssertEqual(PondFormat.capacityFraction(used: 10, total: 0), 0)
         XCTAssertEqual(PondFormat.capacityFraction(used: 200, total: 100), 1)
         XCTAssertEqual(PondFormat.capacityFraction(used: -5, total: 100), 0)
+    }
+
+    // REQ-DR-8: segmented capacity (Managed / Other / Free).
+    func testREQ_DR_8_capacitySegments() {
+        // Normal split; segments sum to total.
+        let segments = PondFormat.capacitySegments(
+            total: 1000, free: 300, managed: 200)
+        XCTAssertEqual(segments?.usedBytes, 700)
+        XCTAssertEqual(segments?.managedBytes, 200)
+        XCTAssertEqual(segments?.otherBytes, 500)
+        XCTAssertEqual(segments?.freeBytes, 300)
+        XCTAssertEqual(segments?.managedFraction ?? -1, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(segments?.otherFraction ?? -1, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(segments?.freeFraction ?? -1, 0.3, accuracy: 0.0001)
+
+        // Unknown total hides the bar.
+        XCTAssertNil(PondFormat.capacitySegments(total: 0, free: 0, managed: 0))
+        XCTAssertNil(PondFormat.capacitySegments(total: -5, free: 0, managed: 0))
+
+        // Managed larger than used (stale index) clamps to used;
+        // Other never goes negative.
+        let stale = PondFormat.capacitySegments(
+            total: 1000, free: 900, managed: 5000)
+        XCTAssertEqual(stale?.managedBytes, 100)
+        XCTAssertEqual(stale?.otherBytes, 0)
+
+        // Free reading above total clamps; nothing used.
+        let overFree = PondFormat.capacitySegments(
+            total: 1000, free: 2000, managed: 10)
+        XCTAssertEqual(overFree?.freeBytes, 1000)
+        XCTAssertEqual(overFree?.usedBytes, 0)
+        XCTAssertEqual(overFree?.managedBytes, 0)
+        XCTAssertEqual(overFree?.freeFraction ?? -1, 1, accuracy: 0.0001)
+
+        // Negative readings clamp to zero.
+        let negative = PondFormat.capacitySegments(
+            total: 1000, free: -50, managed: -10)
+        XCTAssertEqual(negative?.freeBytes, 0)
+        XCTAssertEqual(negative?.managedBytes, 0)
+        XCTAssertEqual(negative?.otherBytes, 1000)
     }
 }

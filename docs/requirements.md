@@ -22,11 +22,15 @@ iPhone and iPad (iOS 17+).
 - **REQ-DR-1** Connect: user plugs in the drive, taps Connect Drive, and
   selects the drive's root folder via `UIDocumentPickerViewController`
   (`.folder`). The app then manages the entire drive recursively.
+  A picked folder on this iPhone's internal storage
+  (`volumeIsInternal`) is rejected with an explanation and nothing
+  is saved; external USB volumes and cloud folders are accepted.
+  A saved root later found to be internal is dropped on reconnect.
 - **REQ-DR-2** Remember: the app saves a minimal security-scoped bookmark
   (plus the drive name) in UserDefaults and reconnects on later launches
   and when the app becomes active, without asking again. A stale bookmark
   is refreshed when possible.
-- **REQ-DR-3** Capacity: Settings' USB Drive section shows the
+- **REQ-DR-3** Capacity: Settings' USB Drive section and the main view show the
   drive name and
   free-of-total space from `volumeTotalCapacityKey` and the first
   positive of `volumeAvailableCapacityKey`, important/opportunistic-usage
@@ -51,6 +55,19 @@ iPhone and iPad (iOS 17+).
 - **REQ-DR-7** The `.my-data-pond` folder never appears in listings,
   search, or folder pickers (explicit exclusion, case-insensitive —
   dotfile hiding is not guaranteed on FAT/exFAT).
+- **REQ-DR-8** Segmented capacity bar: Settings' USB Drive section
+  shows "used of total" plus a rounded bar like iOS storage, and
+  the main view shows a compact capacity line (drive name, mini
+  bar, "free of total") under the search field when connected —
+  Managed (app blue) / Other (gray) / Free (light track) — with a
+  dot-and-size legend that wraps at large Dynamic Type sizes and
+  an accessibility summary. Managed is the sum of index entries
+  with a present remote copy (each counted once), and only for a
+  managed drive (an unmanaged drive's remote entries may belong
+  to a previously connected drive, so all its used space is
+  Other); Other = used − Managed, clamped so stale sizes never
+  make it negative. The bar hides when total capacity is unknown.
+  (Segment math unit-tested in PondCore.)
 
 ## REQ-BR — Browse, search, sort, preview
 
@@ -62,7 +79,7 @@ iPhone and iPad (iOS 17+).
   showing the relative parent path. (Matching logic unit-tested.)
 - **REQ-BR-3** Sort: by name/date/size, ascending/descending, folders
   always first. (Unit-tested.)
-- **REQ-BR-4** Preview: files open in Quick Look.
+- **REQ-BR-4** Preview: files open in Quick Look with an explicit Done button (video playback traps the sheet swipe-down, so closing must not rely on the gesture).
 
 ## REQ-OP — Operations
 
@@ -134,21 +151,39 @@ authorization answer and the library is read through PhotoKit.
 - **REQ-UI-2** No hard-coded font sizes: semantic text styles /
   `@ScaledMetric` only, so Dynamic Type works.
 - **REQ-UI-3** Universal app: iPhone portrait, iPad all orientations.
+- **REQ-UI-4** About: Settings ends with an About section — Version
+  row (marketing version + build in parentheses, from the bundle),
+  a secondary callout disclaimer (independent app, not affiliated
+  with Apple or any drive manufacturer; files stay on the iPhone
+  and drive, no cloud, nothing sent anywhere; keep another copy
+  of important files, use at own responsibility), and a
+  "Licenses and notices" page with the copyright line matching
+  the repo LICENSE (MIT, Copyright (c) 2026 Lin & Ying Service, LLC), the full
+  MIT text, and a note that there are no third-party libraries
+  (Apple frameworks and PondCore only).
 
 ## REQ-MI — Managed files index
 
 - **REQ-MI-1** Index files: a versioned index (`"version": 1`) is
   stored locally in Application Support and, on a managed drive, at
-  `.my-data-pond/index.json`. Both hold the same entry set after
-  reconciliation. An unreadable or unknown-version index is rebuilt
-  from a scan instead of crashing. (Round-trip unit-tested.)
+  `.my-data-pond/index.json`. **Each index stores only its own
+  side:** the local index holds only entries with a local copy
+  (local location only), the drive index only entries with a copy
+  on that drive (remote location only). **Synced is derived** by
+  merging the two at runtime — the same entry identity present in
+  both. With no drive attached, only the local index loads, so
+  only local files/counts show. The local index also loads at
+  launch so counts/list show immediately. An unreadable or
+  unknown-version index is rebuilt from a scan instead of
+  crashing. (Split/merge round-trip unit-tested.)
 - **REQ-MI-2** Managed set and metadata: managed files are the
   contents of the managed folders (iPhone `MyDataPond/` and the
   drive's `MyDataPond/`), the Photos library (REQ-MI-10, toggle
   default on), plus user-picked remembered local/remote
   files and folders. Each entry stores identity (stable ID), name,
-  size, created/modified times, type, SHA-256 when computed (lazily,
-  when a copy/move/bring-back is made — scanning does not hash), local
+  size, created/modified times, type, SHA-256 when computed (only
+  when a Move verifies its drive copy, REQ-MI-13 — scanning and
+  Copy/Bring Back do not hash), local
   and/or remote location, and indexed/updated timestamps. Existing
   files are indexed in place: an original is never copied into its
   own side's managed folder.
@@ -169,8 +204,8 @@ authorization answer and the library is read through PhotoKit.
   iPhone original stays, status becomes Synced. **Move to Drive**
   (Local or Synced) ends Remote: a Local file is copied to the
   drive's `MyDataPond/` folder and its iPhone original is deleted
-  only after the drive copy is verified (size, and SHA-256 when
-  known); a Synced file's iPhone copy is deleted after its drive
+  only after the drive copy is verified (size + SHA-256);
+  a Synced file's iPhone copy is deleted after its drive
   copy is verified. Move always asks for confirmation first,
   stating how many files will be removed from the iPhone; if the
   iPhone copy cannot be removed after copying, the file is Synced
@@ -197,7 +232,11 @@ authorization answer and the library is read through PhotoKit.
   remote indexes are merged (match by ID, then SHA-256, then
   name + size + modified time), scanned copies attach to existing
   entries, and indexed copies that vanished are marked Missing
-  rather than silently dropped. With no managed drive connected,
+  rather than silently dropped. **One entry per slot:** entries
+  sharing the same local or remote slot collapse into one in
+  merge and reconcile, so a copy recorded twice (e.g. drive
+  index merged back under a different modified time) never
+  survives as an orphan duplicate. With no managed drive connected,
   remote state keeps its last known value. Both indexes are
   written back. (Merge/reconcile unit-tested.)
 - **REQ-MI-7** Preview: a present copy can be previewed with Quick
@@ -231,7 +270,8 @@ authorization answer and the library is read through PhotoKit.
   default ON** (persisted). On + authorized: every photo/video
   asset is indexed in place (original filename, created/modified
   dates, type, primary-resource size, location "iPhone Photos";
-  SHA-256 lazily at copy time) — scanning reads metadata only.
+  SHA-256 only when a Move verifies, REQ-MI-13) — scanning reads
+  metadata only.
   Limited access indexes only the selected assets and says so.
   Access never decided: Managed Files shows an "Allow Photos
   Access" banner button instead of prompting silently; denied
@@ -278,3 +318,103 @@ authorization answer and the library is read through PhotoKit.
   video rows carry a play badge. Thumbnails load lazily for
   visible rows only, are cached in memory, and scanning does no
   thumbnail work. (Eligibility unit-tested.)
+- **REQ-MI-13** Transfer progress, pause, and resume: batch
+  Copy/Move/Bring Back runs as a **persistent job**, one file at
+  a time **in the Managed Files list order shown when the action
+  started** (current sort key/direction over the full filtered
+  list, not just the visible page; selected files since filtered
+  out follow in index order; Resume keeps the job's saved
+  order), saved (versioned JSON in Application Support) after
+  every file. A **progress card** replaces the bare spinner:
+  action name, byte progress bar and percent, "312 of 1,684
+  files · 412 MB of 2.1 GB", the current file's name and
+  thumbnail, smoothed speed and time remaining, and
+  failed/skipped counts so far. **Pause** and **Cancel** take
+  effect after the current file finishes — never mid-file, so
+  no partial copies; Cancel keeps completed files and drops
+  the rest. Pausing, quitting the app, or unplugging the drive (auto-pause)
+  leaves the job saved: on return, a banner offers **Resume
+  \<action\> — N files remaining** (Resume/Discard) once the
+  same drive is connected, or says to connect that drive
+  first. Files that vanished or became ineligible while paused
+  are skipped and counted. The index is checkpointed during
+  the job (compact JSON, every 50 files or 10 seconds, and at
+  every stopping point; encode/write off the main thread), so
+  completed files already show Synced/Remote even if the job
+  is never resumed. Performance rules: **Copy and Bring Back
+  never hash** (nothing is deleted; identity matches by
+  name+size+modified) — only Move verifies, hashing the local
+  source once (file sources) and reading the drive copy once,
+  off the main thread. The destination folder is created and
+  listed **once per job** and written names are cached in
+  memory, so unique-name picking never re-lists a growing
+  folder over USB. Job saves stay after every file (exact
+  resume; format unchanged, so a job paused by an older build
+  resumes) but encode/write off the main thread. Entry lookup
+  is by ID dictionary, picked-source bookmarks resolve once
+  per job, and the published list/progress update at
+  checkpoints and a few times a second, not per file. Only one job at a time: starting
+  another action while one is paused is refused with guidance
+  to resume or discard it. Move semantics are unchanged
+  (REQ-MI-4): each iPhone copy is deleted only after its drive
+  copy verifies; Photos assets are deleted in one PhotoKit
+  request per stopping point (pause/cancel/finish — one system
+  confirmation per chunk), verified-but-not-yet-deleted assets
+  are recorded in the job so a kill mid-Move still deletes
+  them on resume, and cancelling the system confirmation
+  leaves those files Synced (partial, nothing lost).
+  (Job model/progress/rate/summary unit-tested.)
+- **REQ-MI-14** Transfer profiling: every transfer run aggregates
+  **per-phase timings** over the job (clock reads around each
+  phase of each file; no per-file logs, negligible overhead):
+  copy/export write, iCloud prefetch download (REQ-MI-15;
+  overlaps the wall clock, so phase shares can sum past
+  100%), hash/verify, destination listing/name pick, job
+  save, index checkpoint, Photos lookup/delete, and Other
+  (whatever the phases do not account for), plus total
+  elapsed, files, bytes, and MB/s. The last run's profile
+  persists (its own versioned file; the job format is
+  untouched) and is shown in the finish summary ("Last
+  transfer: N files, Y, Z, W MB/s" + phase percentages) and in
+  Settings > About with the full phase breakdown, so slowness
+  is diagnosable from numbers. A pause/resume segment profiles
+  as its own run. (Profile aggregation/formatting/coding
+  unit-tested.)
+- **REQ-MI-15** Parallel iCloud prefetch: for Copy/Move to
+  Drive, upcoming Photos originals (plus Live Photo paired
+  videos) download into a temp cache **3 at a time** while
+  the writer copies earlier files to the drive, so iCloud
+  download (Photos Optimize Storage keeps originals off the
+  iPhone) overlaps the USB write instead of taking turns
+  with it. Job order is preserved: files are written in the
+  job's order, the progress card shows the file being
+  written, and destination names are assigned serially at
+  write time against the cached listing (parallel downloads
+  never touch it; each prefetch uses its own temp folder).
+  At most 3 files are tracked (downloading or cached), so
+  the temp cache is bounded by the window. A prefetch
+  failure becomes that file's failure at its turn, counted
+  once, and the pipeline continues. Non-Photos entries and
+  Synced Moves (nothing to export) are not prefetched.
+  Pause/Cancel/unplug: no new prefetches start once the stop
+  is observed, in-flight downloads are cancelled and the
+  cache deleted at the stopping point, so Resume
+  re-downloads at most the window; a kill mid-job orphans
+  the cache, cleaned on next launch/job start and on
+  Discard. Download time profiles separately from drive
+  write time (REQ-MI-14). The progress card shows iCloud
+  fetching live: "Fetching from iCloud…" while the current
+  file waits on its download (only the ongoing fetch is
+  shown). (Window planner
+  unit-tested.)
+- **REQ-MI-16** Statistics: Settings has a **Statistics**
+  section **before About** showing the **previous session**
+  (REQ-MI-14 profile: files, bytes, duration, MB/s, phase
+  breakdown) and **all-time** cumulative totals (sessions,
+  files, bytes, total duration, phase breakdown, and
+  **average MB/s** = total bytes / total elapsed), persisted
+  in their own versioned file and added to at every transfer
+  stopping point. **Reset Statistics** (with confirmation)
+  clears the all-time totals so the average starts fresh;
+  the last session is kept. (Accumulation/average/coding
+  unit-tested.)

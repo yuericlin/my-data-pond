@@ -41,4 +41,58 @@ public enum PondFormat {
         if fraction > 1 { return 1 }
         return fraction
     }
+
+    /// REQ-DR-8: segmented capacity for the Settings bar
+    /// (Managed / Other / Free, like iOS storage). Nil when the
+    /// total is unknown (<= 0) — the caller hides the bar.
+    /// Free is clamped to 0...total and Managed to 0...used, so
+    /// stale index sizes or a free reading above total can never
+    /// produce a negative Other segment or fractions outside
+    /// 0...1. Other is whatever used space the index does not
+    /// account for.
+    public static func capacitySegments(
+        total: Int64, free: Int64, managed: Int64
+    ) -> PondCapacitySegments? {
+        guard total > 0 else { return nil }
+        let freeBytes = min(max(free, 0), total)
+        let usedBytes = total - freeBytes
+        let managedBytes = min(max(managed, 0), usedBytes)
+        return PondCapacitySegments(
+            totalBytes: total,
+            usedBytes: usedBytes,
+            managedBytes: managedBytes,
+            otherBytes: usedBytes - managedBytes,
+            freeBytes: freeBytes)
+    }
+}
+
+/// REQ-DR-8: one drive's capacity split for the segmented bar.
+/// Byte counts always sum: managed + other + free == total.
+public struct PondCapacitySegments: Equatable, Sendable {
+    public var totalBytes: Int64
+    public var usedBytes: Int64
+    public var managedBytes: Int64
+    public var otherBytes: Int64
+    public var freeBytes: Int64
+
+    public init(
+        totalBytes: Int64, usedBytes: Int64, managedBytes: Int64,
+        otherBytes: Int64, freeBytes: Int64
+    ) {
+        self.totalBytes = totalBytes
+        self.usedBytes = usedBytes
+        self.managedBytes = managedBytes
+        self.otherBytes = otherBytes
+        self.freeBytes = freeBytes
+    }
+
+    public var managedFraction: Double {
+        PondFormat.capacityFraction(used: managedBytes, total: totalBytes)
+    }
+    public var otherFraction: Double {
+        PondFormat.capacityFraction(used: otherBytes, total: totalBytes)
+    }
+    public var freeFraction: Double {
+        PondFormat.capacityFraction(used: freeBytes, total: totalBytes)
+    }
 }

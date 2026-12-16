@@ -92,7 +92,9 @@ enum PhotosService {
     /// Metadata for every image/video asset, newest first. Reads no
     /// thumbnails or file data; with limited access this is only the
     /// assets the user selected. Call only when authorized/limited.
-    static func managedPhotoMetadata() -> [ManagedPhotoMetadata] {
+    static func managedPhotoMetadata(
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
+    ) -> [ManagedPhotoMetadata] {
         let fetched = PHAsset.fetchAssets(with: mediaOptions())
         var result: [ManagedPhotoMetadata] = []
         result.reserveCapacity(fetched.count)
@@ -106,6 +108,9 @@ enum PhotosService {
             if resource.responds(to: NSSelectorFromString("fileSize")),
                let value = resource.value(forKey: "fileSize") as? NSNumber {
                 size = value.int64Value
+            }
+            if result.count % 100 == 0 {
+                onProgress?(result.count, fetched.count)
             }
             result.append(ManagedPhotoMetadata(
                 localIdentifier: asset.localIdentifier,
@@ -121,15 +126,23 @@ enum PhotosService {
 
     /// Export one asset's original resource(s) into `folder`
     /// (REQ-MI-10 Copy/Move to Drive, preview). The primary file is
-    /// unique-named against `existing`; a Live Photo's paired video
+    /// unique-named against `existingLowercased` — the caller
+    /// caches the destination listing once per job (REQ-MI-13)
+    /// and folds
+    /// `writtenNames` back into it. A Live Photo's paired video
     /// follows with the same base name when free. Returns the
-    /// primary file's name and every name written. iCloud originals
+    /// primary file's name, every name written, and REQ-MI-14
+    /// phase timings (PhotoKit lookup vs write). iCloud originals
     /// may download (network access allowed).
     static func exportAsset(
         localIdentifier: String,
         toFolder folder: URL,
-        existing: Set<String>
-    ) async throws -> (primaryName: String, writtenNames: [String]) {
+        existingLowercased: Set<String>
+    ) async throws -> (
+        primaryName: String, writtenNames: [String],
+        lookupSeconds: Double, writeSeconds: Double
+    ) {
+        let lookupStarted = Date()
         let fetched = PHAsset.fetchAssets(
             withLocalIdentifiers: [localIdentifier], options: nil)
         guard let asset = fetched.firstObject else {
@@ -139,13 +152,15 @@ enum PhotosService {
         guard let primary = resources.first else {
             throw PondError.message("That item has no original file to copy.")
         }
-        var taken = existing
+        var taken = existingLowercased
         var written: [String] = []
         let primaryName = PondNaming.uniqueName(
             for: fileName(for: primary, asset: asset),
-            isDirectory: false, existing: taken)
+            isDirectory: false, existingLowercased: taken)
+        let lookupSeconds = Date().timeIntervalSince(lookupStarted)
+        let writeStarted = Date()
         try await write(resource: primary, to: folder.appendingPathComponent(primaryName))
-        taken.insert(primaryName)
+        taken.insert(primaryName.lowercased())
         written.append(primaryName)
         for resource in resources.dropFirst() {
             // Paired video: same base name as the primary when the
@@ -155,12 +170,14 @@ enum PhotosService {
             let base = (primaryName as NSString).deletingPathExtension
             let wanted = pairedExt.isEmpty ? paired : "\(base).\(pairedExt)"
             let name = PondNaming.uniqueName(
-                for: wanted, isDirectory: false, existing: taken)
+                for: wanted, isDirectory: false, existingLowercased: taken)
             try await write(resource: resource, to: folder.appendingPathComponent(name))
-            taken.insert(name)
+            taken.insert(name.lowercased())
             written.append(name)
         }
-        return (primaryName, written)
+        return (
+            primaryName, written, lookupSeconds,
+            Date().timeIntervalSince(writeStarted))
     }
 
     /// Delete assets in ONE PhotoKit change request, so iOS shows a
