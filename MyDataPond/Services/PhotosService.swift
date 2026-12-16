@@ -92,7 +92,9 @@ enum PhotosService {
     /// Metadata for every image/video asset, newest first. Reads no
     /// thumbnails or file data; with limited access this is only the
     /// assets the user selected. Call only when authorized/limited.
-    static func managedPhotoMetadata() -> [ManagedPhotoMetadata] {
+    static func managedPhotoMetadata(
+        onProgress: (@Sendable (Int) -> Void)? = nil
+    ) -> [ManagedPhotoMetadata] {
         let fetched = PHAsset.fetchAssets(with: mediaOptions())
         var result: [ManagedPhotoMetadata] = []
         result.reserveCapacity(fetched.count)
@@ -106,6 +108,9 @@ enum PhotosService {
             if resource.responds(to: NSSelectorFromString("fileSize")),
                let value = resource.value(forKey: "fileSize") as? NSNumber {
                 size = value.int64Value
+            }
+            if result.count % 100 == 0 {
+                onProgress?(result.count)
             }
             result.append(ManagedPhotoMetadata(
                 localIdentifier: asset.localIdentifier,

@@ -428,8 +428,13 @@ final class ManagedIndexStore: ObservableObject {
         var photosScanned = false
         if managePhotos,
            photosAuthorization == .authorized || photosAuthorization == .limited {
-            let metadata = await Task.detached(priority: .userInitiated) {
-                PhotosService.managedPhotoMetadata()
+            let metadata = await Task.detached(priority: .userInitiated) { [weak self] in
+                PhotosService.managedPhotoMetadata { count in
+                    Task { @MainActor in
+                        self?.activityMessage =
+                            "Scanning Photos… \(count)"
+                    }
+                }
             }.value
             photosFiles = metadata.map { photo in
                 PondScannedFile(
@@ -450,8 +455,13 @@ final class ManagedIndexStore: ObservableObject {
         activityMessage = connectedInfo?.isManaged == true
             ? "Scanning folders and drive…"
             : "Scanning folders…"
-        let input = makeScanInput(
+        var input = makeScanInput(
             photosFiles: photosFiles, photosScanned: photosScanned)
+        input.onProgress = { [weak self] message in
+            Task { @MainActor in
+                self?.activityMessage = message
+            }
+        }
         let result = await Task.detached(priority: .userInitiated) {
             Self.scanAndReconcile(input)
         }.value
@@ -1678,6 +1688,7 @@ private struct ScanInput: Sendable {
     var localIndexURL: URL
     var driveIndexURL: URL?
     var now: Date
+    var onProgress: (@Sendable (String) -> Void)?
 }
 
 private struct ScanOutcome: Sendable {
@@ -1739,7 +1750,10 @@ extension ManagedIndexStore {
         var scannedLocal = scanFolder(
             root: input.localRoot, side: .local,
             kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
-            relativeBase: nil)
+            relativeBase: nil,
+            onProgress: input.onProgress.map { report in
+                { count in report("Scanning folders… \(count) files") }
+            })
         for source in input.localSources {
             scannedLocal += scanPickedLocal(source)
         }
@@ -1753,7 +1767,10 @@ extension ManagedIndexStore {
             scannedRemote += scanFolder(
                 root: managedFolder, side: .remote,
                 kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
-                relativeBase: nil)
+                relativeBase: nil,
+                onProgress: input.onProgress.map { report in
+                    { count in report("Scanning drive… \(count) files") }
+                })
             for source in input.remoteSources {
                 scannedRemote += scanPickedRemote(source, driveRoot: driveRoot, driveName: input.driveName)
             }
@@ -1819,7 +1836,8 @@ extension ManagedIndexStore {
         kind: PondManagedLocation.Kind,
         sourceID: String?,
         rootName: String,
-        relativeBase: String?
+        relativeBase: String?,
+        onProgress: ((Int) -> Void)? = nil
     ) -> [PondScannedFile] {
         let keys: [URLResourceKey] = [
             .isDirectoryKey, .fileSizeKey,
@@ -1845,6 +1863,9 @@ extension ManagedIndexStore {
             }
             if let relativeBase, !relativeBase.isEmpty {
                 relative = relativeBase + "/" + relative
+            }
+            if results.count % 50 == 0 {
+                onProgress?(results.count)
             }
             results.append(scannedFile(
                 url: url, values: values, side: side,
