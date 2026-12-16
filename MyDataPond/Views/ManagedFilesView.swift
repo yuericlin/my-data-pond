@@ -453,7 +453,7 @@ struct ManagedFilesView: View {
                 } label: {
                     actionLabel(
                         from: "iphone", to: "externaldrive",
-                        title: "Copy", count: copyCount)
+                        title: "Copy")
                         .background(
                             Color.accentColor,
                             in: Capsule())
@@ -470,7 +470,7 @@ struct ManagedFilesView: View {
                 } label: {
                     actionLabel(
                         from: "iphone", to: "externaldrive",
-                        title: "Move", count: moveCount)
+                        title: "Move")
                 }
                 .buttonStyle(.plain)
                 .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
@@ -489,7 +489,7 @@ struct ManagedFilesView: View {
             } label: {
                 actionLabel(
                     from: "externaldrive", to: "iphone",
-                    title: "Bring Back", count: bringBackCount)
+                    title: "Bring Back")
             }
             .buttonStyle(.plain)
             .padding(4)
@@ -504,26 +504,23 @@ struct ManagedFilesView: View {
     }
 
     /// Direction icons instead of wording: source device, arrow,
-    /// destination device, action name; eligible count below.
+    /// destination device, action name. No count — the selection
+    /// count above already shows it (VoiceOver labels keep the
+    /// eligible count).
     private func actionLabel(
         from source: String, to destination: String,
-        title: String, count: Int
+        title: String
     ) -> some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 6) {
-                Image(systemName: source)
-                Image(systemName: "arrow.right")
-                    .font(.caption)
-                Image(systemName: destination)
-                Text(title)
-                    .fontWeight(.semibold)
-            }
-            Text("\(count)")
+        HStack(spacing: 6) {
+            Image(systemName: source)
+            Image(systemName: "arrow.right")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+            Image(systemName: destination)
+            Text(title)
+                .fontWeight(.semibold)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
     }
 
     // MARK: - List
