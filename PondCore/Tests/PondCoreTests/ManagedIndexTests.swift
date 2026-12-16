@@ -169,6 +169,39 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(Set(noDrive.map(\.id)), ["o", "k"])
     }
 
+
+    // Duplicate drive copies: Synced pointing at "name 2.ext"
+    // plus Remote original merge into one Synced entry; the
+    // extra file is reported as orphan for deletion.
+    func testMergeDuplicateRemoteCopies() {
+        let synced = entry(
+            id: "s", name: "cat.jpg", size: 100,
+            local: location(path: "cat.jpg"),
+            remote: location(path: "cat 2.jpg"))
+        let remote = entry(
+            id: "r", name: "cat.jpg", size: 100,
+            remote: location(path: "cat.jpg"))
+        let (merged, orphans) =
+            PondManagedIndex.mergeDuplicateRemoteCopies([synced, remote])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.status, .synced)
+        XCTAssertEqual(merged.first?.remote?.relativePath, "cat.jpg")
+        XCTAssertEqual(orphans, ["cat 2.jpg"])
+
+        // Local + Remote same name/size attach without orphan.
+        let local = entry(
+            id: "l", name: "dog.jpg", size: 50,
+            local: location(path: "dog.jpg"))
+        let dogRemote = entry(
+            id: "d", name: "dog.jpg", size: 50,
+            remote: location(path: "dog.jpg"))
+        let (attached, none) =
+            PondManagedIndex.mergeDuplicateRemoteCopies([local, dogRemote])
+        XCTAssertEqual(attached.count, 1)
+        XCTAssertEqual(attached.first?.status, .synced)
+        XCTAssertTrue(none.isEmpty)
+    }
+
     // REQ-MI-1: split indexes — local index stores only local
     // info, drive index only drive info; Synced is derived by
     // merging (same identity in both).

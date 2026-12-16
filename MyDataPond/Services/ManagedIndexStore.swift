@@ -1211,6 +1211,37 @@ final class ManagedIndexStore: ObservableObject {
                             entryID: entry.id, assetID: assetID)),
                     timings)
             }
+            // Already on the drive with same name+size: adopt
+            // it instead of copying a duplicate.
+            let existingURL = destinationFolder
+                .appendingPathComponent(entry.name)
+            if entry.size > 0,
+               let existingSize = (try? existingURL.resourceValues(
+                   forKeys: [.fileSizeKey]))?.fileSize,
+               Int64(existingSize) == entry.size {
+                let location = PondManagedLocation(
+                    kind: .managedFolder, rootName: "MyDataPond",
+                    relativePath: entry.name)
+                if action == .moveToDrive {
+                    return (
+                        .success(
+                            TransferSuccess(
+                                entryID: entry.id, name: entry.name,
+                                location: location, clearLocal: false,
+                                sha256: entry.sha256, partialNote: nil),
+                            pendingDelete: PondPendingPhotoDelete(
+                                entryID: entry.id, assetID: assetID)),
+                        timings)
+                }
+                return (
+                    .success(
+                        TransferSuccess(
+                            entryID: entry.id, name: entry.name,
+                            location: location, clearLocal: false,
+                            sha256: nil, partialNote: nil),
+                        pendingDelete: nil),
+                    timings)
+            }
             // The primary file's destination name, however the
             // original got here: moved from the prefetch cache
             // (REQ-MI-15) or exported straight to the drive.
@@ -1785,7 +1816,7 @@ extension ManagedIndexStore {
             scannedRemote = dedupe(scannedRemote)
         }
 
-        let entries = PondManagedIndex.reconcile(
+        let reconciled = PondManagedIndex.reconcile(
             entries: merged,
             scannedLocal: scannedLocal,
             scannedRemote: scannedRemote,
@@ -1795,6 +1826,18 @@ extension ManagedIndexStore {
             photosManaged: input.photosManaged,
             photosScanned: input.photosScanned,
             now: input.now)
+        // Merge duplicate drive copies and delete the extra
+        // physical files from the drive managed folder.
+        let (entries, orphanPaths) =
+            PondManagedIndex.mergeDuplicateRemoteCopies(reconciled)
+        if let driveRoot = input.driveRoot {
+            let managedFolder = driveRoot.appendingPathComponent(
+                "MyDataPond", isDirectory: true)
+            for path in orphanPaths {
+                try? FileManager.default.removeItem(
+                    at: managedFolder.appendingPathComponent(path))
+            }
+        }
 
         // Write both indexes back (REQ-MI-1/REQ-MI-6), each
         // storing only its own side; Synced is derived by
@@ -2108,6 +2151,43 @@ extension ManagedIndexStore {
             // REQ-MI-4: the new copy goes only into the other
             // side's managed folder, unique-named on collision
             // against the job's cached listing.
+            // Already at destination with same name+size:
+            // adopt it instead of copying a duplicate. Move
+            // still verifies before deleting the local copy.
+            let existingURL = destinationFolder
+                .appendingPathComponent(entry.name)
+            if entry.size > 0,
+               let existingSize = (try? existingURL.resourceValues(
+                   forKeys: [.fileSizeKey]))?.fileSize,
+               Int64(existingSize) == entry.size {
+                let location = PondManagedLocation(
+                    kind: .managedFolder, rootName: "MyDataPond",
+                    relativePath: entry.name)
+                guard input.action == .moveToDrive else {
+                    return (
+                        .success(TransferSuccess(
+                            entryID: entry.id, name: entry.name,
+                            location: location, clearLocal: false,
+                            sha256: nil, partialNote: nil)),
+                        timings)
+                }
+                var started = Date()
+                let localHash = sha256Hex(of: sourceURL)
+                let verifiedHash = try verifyCopy(
+                    at: existingURL, entry: entry,
+                    expectedHash: localHash ?? entry.sha256)
+                timings.hashVerify += Date().timeIntervalSince(started)
+                started = Date()
+                try FileManager.default.removeItem(at: sourceURL)
+                timings.copyWrite += Date().timeIntervalSince(started)
+                return (
+                    .success(TransferSuccess(
+                        entryID: entry.id, name: entry.name,
+                        location: location, clearLocal: true,
+                        sha256: verifiedHash ?? localHash,
+                        partialNote: nil)),
+                    timings)
+            }
             var started = Date()
             let unique = PondNaming.uniqueName(
                 for: entry.name, isDirectory: false,

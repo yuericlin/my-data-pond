@@ -775,6 +775,61 @@ public enum PondManagedIndex {
         }
     }
 
+    /// Merge duplicate drive copies: entries with the same
+    /// name+size where one has the iPhone copy and another is
+    /// Remote-only are the same file copied twice (the second
+    /// copy unique-named "name 2.ext"). The keeper adopts the
+    /// original-name drive location; extra drive files are
+    /// returned as orphan paths for the caller to delete.
+    public static func mergeDuplicateRemoteCopies(
+        _ entries: [PondManagedEntry]
+    ) -> (entries: [PondManagedEntry], orphanRemotePaths: [String]) {
+        var result = entries
+        var orphans: [String] = []
+        var removedIDs: Set<String> = []
+        let groups = Dictionary(grouping: entries) {
+            "\($0.name.lowercased())|\($0.size)"
+        }
+        for (_, group) in groups where group.count > 1 {
+            guard let keeper = group.first(where: { $0.localPresent })
+            else { continue }
+            let remotes = group.filter {
+                $0.id != keeper.id && $0.remotePresent
+                    && !$0.localPresent
+            }
+            guard !remotes.isEmpty else { continue }
+            guard let keeperIndex = result.firstIndex(
+                where: { $0.id == keeper.id }) else { continue }
+            // Prefer the original-name drive file.
+            let original = remotes.first {
+                $0.remote?.relativePath.lowercased()
+                    == keeper.name.lowercased()
+            }
+            var adopted = result[keeperIndex].remote
+            if let original {
+                if let old = adopted,
+                   old.relativePath.lowercased()
+                       != original.remote!.relativePath.lowercased() {
+                    orphans.append(old.relativePath)
+                }
+                adopted = original.remote
+            } else if adopted == nil {
+                adopted = remotes.first?.remote
+            }
+            result[keeperIndex].remote = adopted
+            for remote in remotes {
+                removedIDs.insert(remote.id)
+                if let path = remote.remote?.relativePath,
+                   path.lowercased()
+                       != adopted?.relativePath.lowercased() {
+                    orphans.append(path)
+                }
+            }
+        }
+        result.removeAll { removedIDs.contains($0.id) }
+        return (result, orphans)
+    }
+
     // MARK: - Filter, sort, paging (REQ-MI-3)
 
     /// Keyword filter over name and location, case/diacritic

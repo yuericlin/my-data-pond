@@ -10,7 +10,7 @@ import re
 import uuid
 
 MARKETING_VERSION = "1.0"
-CURRENT_PROJECT_VERSION = "4"
+CURRENT_PROJECT_VERSION = "5"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "MyDataPond.xcodeproj", "project.pbxproj")
