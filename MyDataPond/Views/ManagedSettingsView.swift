@@ -123,7 +123,7 @@ struct ManagedSettingsView: View {
                 }
             }
         }
-        .onAppear { store.refreshPhotosAuthorization() }
+        .task { store.refreshPhotosAuthorization() }
         .navigationTitle("Managed Folders & Files")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $picker) { kind in

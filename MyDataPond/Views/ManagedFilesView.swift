@@ -128,7 +128,7 @@ struct ManagedFilesView: View {
             }
         }
         .refreshable { await store.refresh() }
-        .onAppear { store.refreshIfNeeded() }
+        .task { store.refreshIfNeeded() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 driveStore.recheck()
