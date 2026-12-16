@@ -17,8 +17,8 @@ struct ManagedFilesView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var searchText = ""
-    @State private var sortField: PondManagedSortField = .name
-    @State private var sortAscending = true
+    @State private var sortField: PondManagedSortField = .time
+    @State private var sortAscending = false
     @State private var limit = PondManagedIndex.pageSize
     @State private var selectedIDs: Set<String> = []
     @State private var previewAccessing: URL?
