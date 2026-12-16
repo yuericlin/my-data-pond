@@ -160,12 +160,12 @@ final class ManagedIndexTests: XCTestCase {
         let withDrive = PondManagedIndex.reconcile(
             entries: [orphan, kept],
             scannedLocal: scanned, scannedRemote: [],
-            remoteScanned: true, now: now)
+            remoteScanned: true, activeSourceIDs: [], now: now)
         XCTAssertEqual(withDrive.map(\.id), ["k"])
         let noDrive = PondManagedIndex.reconcile(
             entries: [orphan, kept],
             scannedLocal: scanned, scannedRemote: [],
-            remoteScanned: false, now: now)
+            remoteScanned: false, activeSourceIDs: [], now: now)
         XCTAssertEqual(Set(noDrive.map(\.id)), ["o", "k"])
     }
 
