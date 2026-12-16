@@ -400,7 +400,10 @@ struct ManagedFilesView: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             HStack(spacing: 12) {
-                ForEach(PondManagedStatus.allCases.filter { $0 != .missing }, id: \.self) { status in
+                ForEach(PondManagedStatus.allCases.filter {
+                    $0 != .missing
+                        && (store.connectedInfo != nil || $0 == .local)
+                }, id: \.self) { status in
                     HStack(spacing: 4) {
                         Circle()
                             .fill(pillColor(status))
@@ -787,8 +790,12 @@ struct ManagedFilesView: View {
 
     private func row(for entry: PondManagedEntry) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            // REQ-MI-12: thumbnail at the left of the row.
+            // REQ-MI-12: thumbnail at the left of the row;
+            // tapping it previews instead of selecting.
             ManagedThumbnailView(entry: entry)
+                .contentShape(Rectangle())
+                .onTapGesture { preview(entry) }
+                .accessibilityLabel("Preview \(entry.name)")
 
             Image(systemName: selectedIDs.contains(entry.id)
                 ? "checkmark.circle.fill" : "circle")
