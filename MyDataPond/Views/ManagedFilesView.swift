@@ -92,6 +92,7 @@ struct ManagedFilesView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchField
+            capacityLine
             sortBar
             if !selectedIDs.isEmpty {
                 selectionBar
@@ -301,6 +302,39 @@ struct ManagedFilesView: View {
             "\(field.label), sort\(active > 0 ? ", filter active" : "")")
         .accessibilityHint("Tap to sort. Long-press to filter.")
         .accessibilityAction(named: "Filter") { activeSheet = .filter(field) }
+    }
+
+
+    /// REQ-DR-8: drive capacity in the main view too — name,
+    /// mini segmented bar, free of total. Hidden with no drive
+    /// connected (the banner covers that state).
+    @ViewBuilder
+    private var capacityLine: some View {
+        if let info = store.connectedInfo,
+           let segments = PondFormat.capacitySegments(
+               total: info.totalCapacity,
+               free: info.freeCapacity,
+               managed: info.isManaged
+                   ? PondManagedIndex.managedRemoteBytes(store.entries)
+                   : 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "externaldrive")
+                    Text(info.name)
+                        .fontWeight(.semibold)
+                    Spacer()
+                    Text("\(PondFormat.byteSize(segments.freeBytes)) free of \(PondFormat.byteSize(segments.totalBytes))")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.footnote)
+                CapacityBar(segments: segments)
+            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "\(info.name) storage: \(PondFormat.byteSize(segments.usedBytes)) used of \(PondFormat.byteSize(segments.totalBytes)), \(PondFormat.byteSize(segments.freeBytes)) free.")
+        }
     }
 
     // MARK: - Transfer progress / resume (REQ-MI-13)

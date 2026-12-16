@@ -30,7 +30,7 @@ iPhone and iPad (iOS 17+).
   (plus the drive name) in UserDefaults and reconnects on later launches
   and when the app becomes active, without asking again. A stale bookmark
   is refreshed when possible.
-- **REQ-DR-3** Capacity: Settings' USB Drive section shows the
+- **REQ-DR-3** Capacity: Settings' USB Drive section and the main view show the
   drive name and
   free-of-total space from `volumeTotalCapacityKey` and the first
   positive of `volumeAvailableCapacityKey`, important/opportunistic-usage
@@ -56,7 +56,9 @@ iPhone and iPad (iOS 17+).
   search, or folder pickers (explicit exclusion, case-insensitive —
   dotfile hiding is not guaranteed on FAT/exFAT).
 - **REQ-DR-8** Segmented capacity bar: Settings' USB Drive section
-  shows "used of total" plus a rounded bar like iOS storage —
+  shows "used of total" plus a rounded bar like iOS storage, and
+  the main view shows a compact capacity line (drive name, mini
+  bar, "free of total") under the search field when connected —
   Managed (app blue) / Other (gray) / Free (light track) — with a
   dot-and-size legend that wraps at large Dynamic Type sizes and
   an accessibility summary. Managed is the sum of index entries

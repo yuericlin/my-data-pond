@@ -527,7 +527,7 @@ struct ManagedSettingsView: View {
 
 /// REQ-DR-8: the segmented bar itself. Height scales with
 /// Dynamic Type; segment widths are the PondCore fractions.
-private struct CapacityBar: View {
+struct CapacityBar: View {
     let segments: PondCapacitySegments
 
     @ScaledMetric(relativeTo: .body) private var barHeight: CGFloat = 14
