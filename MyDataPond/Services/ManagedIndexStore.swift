@@ -291,6 +291,9 @@ final class ManagedIndexStore: ObservableObject {
     /// and Settings row. Refreshed on every index refresh.
     @Published private(set) var photosAuthorization: PHAuthorizationStatus
     @Published private(set) var isBusy = false
+    /// What the app is doing while busy (refresh phases),
+    /// shown with the spinner instead of a bare spinner.
+    @Published private(set) var activityMessage: String?
     @Published var errorMessage: String?
     @Published var summaryMessage: String?
     /// REQ-MI-13: the running transfer job, if any (progress card).
@@ -414,6 +417,7 @@ final class ManagedIndexStore: ObservableObject {
             return
         }
         isBusy = true
+        activityMessage = "Scanning Photos…"
         refreshPhotosAuthorization()
         // REQ-MI-10: scan Photos metadata (no thumbnails/data) only
         // when the toggle is on and access is granted. When access
@@ -443,12 +447,17 @@ final class ManagedIndexStore: ObservableObject {
             }
             photosScanned = true
         }
+        activityMessage = connectedInfo?.isManaged == true
+            ? "Scanning folders and drive…"
+            : "Scanning folders…"
         let input = makeScanInput(
             photosFiles: photosFiles, photosScanned: photosScanned)
         let result = await Task.detached(priority: .userInitiated) {
             Self.scanAndReconcile(input)
         }.value
+        activityMessage = "Updating index…"
         entries = result.entries
+        activityMessage = nil
         if let error = result.errorMessage {
             errorMessage = error
         }

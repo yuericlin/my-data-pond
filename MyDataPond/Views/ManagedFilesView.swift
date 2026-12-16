@@ -132,9 +132,14 @@ struct ManagedFilesView: View {
         }
         .overlay {
             if store.isBusy && store.activeTransfer == nil {
-                ProgressView()
-                    .padding()
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                VStack(spacing: 8) {
+                    ProgressView()
+                    Text(store.activityMessage ?? "Working…")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .task { store.refreshIfNeeded() }
