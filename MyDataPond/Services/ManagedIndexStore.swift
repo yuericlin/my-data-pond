@@ -1879,6 +1879,51 @@ private struct TransferOutcome: Sendable {
 }
 
 extension ManagedIndexStore {
+    /// Move loose files in MyDataPond/ into YYYY-MM-DD/
+    /// folders by modified date. Subfolders untouched.
+    fileprivate nonisolated static func migrateToDateFolders(
+        managedFolder: URL
+    ) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: managedFolder,
+            includingPropertiesForKeys: [
+                .isDirectoryKey, .contentModificationDateKey])
+        else { return }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        for item in items {
+            let values = try? item.resourceValues(forKeys: [
+                .isDirectoryKey, .contentModificationDateKey])
+            guard values?.isDirectory != true,
+                  !item.lastPathComponent.hasPrefix(".")
+            else { continue }
+            let date = values?.contentModificationDate ?? Date()
+            let folder = managedFolder.appendingPathComponent(
+                formatter.string(from: date), isDirectory: true)
+            try? fm.createDirectory(
+                at: folder, withIntermediateDirectories: true)
+            var destination = folder.appendingPathComponent(
+                item.lastPathComponent)
+            if fm.fileExists(atPath: destination.path) {
+                let base = (item.lastPathComponent as NSString)
+                    .deletingPathExtension
+                let ext = (item.lastPathComponent as NSString)
+                    .pathExtension
+                var counter = 2
+                repeat {
+                    let name = ext.isEmpty
+                        ? "\(base) \(counter)"
+                        : "\(base) \(counter).\(ext)"
+                    destination = folder.appendingPathComponent(name)
+                    counter += 1
+                } while fm.fileExists(atPath: destination.path)
+            }
+            try? fm.moveItem(at: item, to: destination)
+        }
+    }
+
     fileprivate nonisolated static func scanAndReconcile(_ input: ScanInput) -> ScanOutcome {
         // Load both indexes and merge (REQ-MI-6).
         let localEntries = loadIndex(at: input.localIndexURL)
@@ -1905,6 +1950,7 @@ extension ManagedIndexStore {
         var scannedRemote: [PondScannedFile] = []
         if let driveRoot = input.driveRoot {
             let managedFolder = driveRoot.appendingPathComponent("MyDataPond", isDirectory: true)
+            migrateToDateFolders(managedFolder: managedFolder)
             scannedRemote += scanFolder(
                 root: managedFolder, side: .remote,
                 kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
