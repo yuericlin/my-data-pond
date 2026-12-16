@@ -152,7 +152,7 @@ authorization answer and the library is read through PhotoKit.
   and drive, no cloud, nothing sent anywhere; keep another copy
   of important files, use at own responsibility), and a
   "Licenses and notices" page with the copyright line matching
-  the repo LICENSE (MIT, Copyright (c) 2026 Eric Lin), the full
+  the repo LICENSE (MIT, Copyright (c) 2026 Lin & Ying Service, LLC), the full
   MIT text, and a note that there are no third-party libraries
   (Apple frameworks and PondCore only).
 

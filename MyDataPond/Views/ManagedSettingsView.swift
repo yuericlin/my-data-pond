@@ -507,7 +507,7 @@ private struct LicensesView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("My Data Pond")
                     .font(.headline)
-                Text("Copyright (c) 2026 Eric Lin")
+                Text("Copyright (c) 2026 Lin & Ying Service, LLC")
                 Text("My Data Pond uses no third-party libraries. It is built only with Apple frameworks (SwiftUI, PhotoKit, Quick Look, CryptoKit) and its own PondCore package.")
                     .foregroundStyle(.secondary)
                 Text("MIT License")
