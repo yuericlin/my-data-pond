@@ -1228,9 +1228,11 @@ final class ManagedIndexStore: ObservableObject {
                 guard let remote = entry.remote else {
                     throw PondError.message("No copy on the drive.")
                 }
-                let remoteURL = remote.kind == .managedFolder
-                    ? destinationFolder.appendingPathComponent(remote.relativePath)
-                    : driveRoot.appendingPathComponent(remote.relativePath)
+                let remoteURL = URL(fileURLWithPath: PondPath.resolved(
+                    root: (remote.kind == .managedFolder
+                        ? destinationFolder.deletingLastPathComponent()
+                        : driveRoot).path,
+                    relativePath: remote.relativePath))
                 let started = Date()
                 let hash = try await Task.detached(priority: .userInitiated) {
                     try Self.verifyCopy(at: remoteURL, entry: entry)
@@ -1751,16 +1753,17 @@ final class ManagedIndexStore: ObservableObject {
     ) -> (url: URL, accessing: URL?)? {
         switch (side, location.kind) {
         case (.local, .managedFolder):
-            return (driveStore.localRoot.appendingPathComponent(location.relativePath), nil)
+            return (URL(fileURLWithPath: PondPath.resolved(root: driveStore.localRoot.path, relativePath: location.relativePath)), nil)
         case (.remote, .managedFolder):
             guard let root = connectedInfo?.root else { return nil }
             let accessing = root.startAccessingSecurityScopedResource() ? root : nil
-            return (root.appendingPathComponent("MyDataPond", isDirectory: true)
-                .appendingPathComponent(location.relativePath), accessing)
+            return (URL(fileURLWithPath: PondPath.resolved(
+                root: root.appendingPathComponent("MyDataPond", isDirectory: true).path,
+                relativePath: location.relativePath)), accessing)
         case (.remote, .pickedFolder), (.remote, .pickedFile):
             guard let root = connectedInfo?.root else { return nil }
             let accessing = root.startAccessingSecurityScopedResource() ? root : nil
-            return (root.appendingPathComponent(location.relativePath), accessing)
+            return (URL(fileURLWithPath: PondPath.resolved(root: root.path, relativePath: location.relativePath)), accessing)
         case (.local, .photos), (.remote, .photos):
             // REQ-MI-10: no file URL; preview exports to a temp
             // file via exportPhotosPreview(for:).
@@ -1780,7 +1783,7 @@ final class ManagedIndexStore: ObservableObject {
             let accessing = root.startAccessingSecurityScopedResource() ? root : nil
             let url = location.kind == .pickedFile
                 ? root
-                : root.appendingPathComponent(location.relativePath)
+                : URL(fileURLWithPath: PondPath.resolved(root: root.path, relativePath: location.relativePath))
             return (url, accessing)
         }
     }
@@ -1814,15 +1817,11 @@ final class ManagedIndexStore: ObservableObject {
     }
 
     private nonisolated static func isPath(_ path: String, inside root: String) -> Bool {
-        let root = root.hasSuffix("/") ? String(root.dropLast()) : root
-        return path == root || path.hasPrefix(root + "/")
+        PondPath.isInside(path: path, root: root)
     }
 
     private nonisolated static func relativePath(of path: String, inside root: String) -> String? {
-        let root = root.hasSuffix("/") ? String(root.dropLast()) : root
-        if path == root { return "" }
-        guard path.hasPrefix(root + "/") else { return nil }
-        return String(path.dropFirst(root.count + 1))
+        PondPath.relative(path: path, inside: root)
     }
 }
 
@@ -2160,7 +2159,6 @@ extension ManagedIndexStore {
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles]
         ) else { return [] }
-        let basePath = root.path.hasSuffix("/") ? root.path : root.path + "/"
         var results: [PondScannedFile] = []
         for case let url as URL in enumerator {
             if PondManagedDrive.isManagedFolderName(url.lastPathComponent) {
@@ -2169,10 +2167,12 @@ extension ManagedIndexStore {
             }
             let values = try? url.resourceValues(forKeys: Set(keys))
             if values?.isDirectory ?? false { continue }
-            var relative = url.path
-            if relative.hasPrefix(basePath) {
-                relative = String(relative.dropFirst(basePath.count))
-            }
+            var relative = PondPath.relative(
+                path: url.path, inside: root.path)
+                ?? PondPath.relative(
+                    path: url.resolvingSymlinksInPath().path,
+                    inside: root.resolvingSymlinksInPath().path)
+                ?? url.lastPathComponent
             if let relativeBase, !relativeBase.isEmpty {
                 relative = relativeBase + "/" + relative
             }
@@ -2589,7 +2589,7 @@ extension ManagedIndexStore {
                 // Handled by performPhotosOne; never a file URL.
                 throw PondError.message("Photos items are exported, not copied as files.")
             case .managedFolder:
-                return (input.localRoot.appendingPathComponent(location.relativePath), nil)
+                return (URL(fileURLWithPath: PondPath.resolved(root: input.localRoot.path, relativePath: location.relativePath)), nil)
             case .pickedFolder, .pickedFile:
                 guard let sourceID = location.sourceID else {
                     throw PondError.message("The picked source is no longer configured.")
@@ -2599,7 +2599,7 @@ extension ManagedIndexStore {
                 if let root = input.resolvedLocalRoots[sourceID] {
                     let url = location.kind == .pickedFile
                         ? root
-                        : root.appendingPathComponent(location.relativePath)
+                        : URL(fileURLWithPath: PondPath.resolved(root: root.path, relativePath: location.relativePath))
                     return (url, nil)
                 }
                 guard let source = input.localSources.first(where: { $0.id == sourceID }),
@@ -2614,7 +2614,7 @@ extension ManagedIndexStore {
                 let accessing = root.startAccessingSecurityScopedResource() ? root : nil
                 let url = location.kind == .pickedFile
                     ? root
-                    : root.appendingPathComponent(location.relativePath)
+                    : URL(fileURLWithPath: PondPath.resolved(root: root.path, relativePath: location.relativePath))
                 return (url, accessing)
             }
         case .bringBack:
@@ -2625,10 +2625,11 @@ extension ManagedIndexStore {
             case .photos:
                 throw PondError.message("No copy on the drive to retrieve.")
             case .managedFolder:
-                return (driveRoot.appendingPathComponent("MyDataPond", isDirectory: true)
-                    .appendingPathComponent(location.relativePath), nil)
+                return (URL(fileURLWithPath: PondPath.resolved(
+                    root: driveRoot.appendingPathComponent("MyDataPond", isDirectory: true).path,
+                    relativePath: location.relativePath)), nil)
             case .pickedFolder, .pickedFile:
-                return (driveRoot.appendingPathComponent(location.relativePath), nil)
+                return (URL(fileURLWithPath: PondPath.resolved(root: driveRoot.path, relativePath: location.relativePath)), nil)
             }
         }
     }

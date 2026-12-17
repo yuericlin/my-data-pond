@@ -10,6 +10,72 @@ import Foundation
 /// model + merge/filter/sort/paging logic; the app owns scanning,
 /// hashing, copying, and persistence. Foundation-only (Linux-safe).
 
+
+/// Path normalization. iOS enumerators return `/private/var/...`
+/// while sandbox roots are `/var/...` (same folder via symlink);
+/// a naive prefix strip then stores the absolute path as the
+/// "relative" path and preview builds a nonexistent URL.
+public enum PondPath {
+    private static func variants(_ path: String) -> [String] {
+        var p = path
+        while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+        if p.hasPrefix("/private/") {
+            return [p, String(p.dropFirst("/private".count))]
+        }
+        if p.hasPrefix("/") {
+            return [p, "/private" + p]
+        }
+        return [p]
+    }
+
+    /// True relative path of `path` inside `root`, tolerant of
+    /// the /private symlink prefix. Nil when outside.
+    public static func relative(path: String, inside root: String) -> String? {
+        for p in variants(path) {
+            for r in variants(root) {
+                if p == r { return "" }
+                if p.hasPrefix(r + "/") {
+                    return String(p.dropFirst(r.count + 1))
+                }
+            }
+        }
+        return nil
+    }
+
+    public static func isInside(path: String, root: String) -> Bool {
+        relative(path: path, inside: root) != nil
+    }
+
+    /// Repair a stored relativePath that is actually absolute:
+    /// keep the part after the last `/<rootName>/`, else the
+    /// file name. Already-relative paths pass through.
+    public static func sanitizedRelative(
+        _ relativePath: String, rootName: String
+    ) -> String {
+        guard relativePath.hasPrefix("/") else { return relativePath }
+        let marker = "/" + rootName + "/"
+        if let range = relativePath.range(
+            of: marker, options: .backwards) {
+            return String(relativePath[range.upperBound...])
+        }
+        return (relativePath as NSString).lastPathComponent
+    }
+
+    /// Absolute path for a stored relativePath under `root`.
+    /// Absolute stored paths inside root are rebased onto root;
+    /// other absolute paths are used as-is (they may exist).
+    public static func resolved(root: String, relativePath: String) -> String {
+        let root = variants(root)[0]
+        if relativePath.hasPrefix("/") {
+            if let rel = relative(path: relativePath, inside: root) {
+                return rel.isEmpty ? root : root + "/" + rel
+            }
+            return relativePath
+        }
+        return relativePath.isEmpty ? root : root + "/" + relativePath
+    }
+}
+
 public enum PondManagedSide: String, Codable, Equatable, Sendable {
     case local
     case remote
@@ -63,13 +129,15 @@ public struct PondManagedLocation: Codable, Equatable, Sendable {
 
     /// Human-readable location, e.g. "MyDataPond/Photos/cat.jpg".
     public var displayPath: String {
-        relativePath.isEmpty ? rootName : "\(rootName)/\(relativePath)"
+        let rel = PondPath.sanitizedRelative(
+            relativePath, rootName: rootName)
+        return rel.isEmpty ? rootName : "\(rootName)/\(rel)"
     }
 
     /// Identity of the slot this location occupies, for matching a
     /// scanned file back to its index entry.
     public var slotKey: String {
-        "\(kind.rawValue)|\(sourceID ?? "")|\(relativePath.lowercased())"
+        "\(kind.rawValue)|\(sourceID ?? "")|\(PondPath.sanitizedRelative(relativePath, rootName: rootName).lowercased())"
     }
 }
 

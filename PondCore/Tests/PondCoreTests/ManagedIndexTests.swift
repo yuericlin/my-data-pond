@@ -848,3 +848,36 @@ extension ManagedIndexTests {
         XCTAssertEqual(decoded.filter.locations, filter.locations)
     }
 }
+
+extension ManagedIndexTests {
+    func testPondPathAbsoluteRelativeBug() {
+        let root = "/var/mobile/Containers/Data/Application/ABC/Documents/MyDataPond"
+        let abs = "/private/var/mobile/Containers/Data/Application/ABC/Documents/MyDataPond/校園團契邀請夏季2026.pdf"
+        XCTAssertEqual(
+            PondPath.relative(path: abs, inside: root),
+            "校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(
+            PondPath.relative(path: root + "/a/b.pdf", inside: "/private" + root),
+            "a/b.pdf")
+        XCTAssertNil(PondPath.relative(path: "/etc/passwd", inside: root))
+        // Existing stored absolute path: display + resolve repaired.
+        let loc = PondManagedLocation(
+            kind: .managedFolder, rootName: "MyDataPond",
+            relativePath: abs)
+        XCTAssertEqual(loc.displayPath, "MyDataPond/校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(
+            PondPath.resolved(root: root, relativePath: abs),
+            root + "/校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(
+            PondPath.resolved(root: root, relativePath: "2026-12-16/x.pdf"),
+            root + "/2026-12-16/x.pdf")
+        XCTAssertEqual(
+            PondPath.resolved(root: root, relativePath: "/Volumes/USB/x.pdf"),
+            "/Volumes/USB/x.pdf")
+        // Slot identity matches a correctly-scanned entry.
+        let scanned = PondManagedLocation(
+            kind: .managedFolder, rootName: "MyDataPond",
+            relativePath: "校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(loc.slotKey, scanned.slotKey)
+    }
+}
