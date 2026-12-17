@@ -279,7 +279,7 @@ enum PhotosService {
 
     /// Lock-guarded single resume for PhotoKit handlers,
     /// which may fire on any queue.
-    private final class ResumeOnce<T>: @unchecked Sendable {
+    private final class ResumeOnce<T: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
         private var continuation: CheckedContinuation<T, Never>?
         private var resumed = false
