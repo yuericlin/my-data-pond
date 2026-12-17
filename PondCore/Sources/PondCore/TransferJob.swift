@@ -12,21 +12,21 @@ public enum PondTransferAction: String, Codable, Equatable, Sendable {
     case moveToDrive
     case bringBack
 
-    /// Button / banner name, e.g. "Copy to Drive".
+    /// Button / banner name, e.g. "Archive to Drive".
     public var label: String {
         switch self {
-        case .copyToDrive: return "Copy to Drive"
-        case .moveToDrive: return "Move to Drive"
+        case .copyToDrive: return "Archive to Drive"
+        case .moveToDrive: return "Migrate to Drive"
         case .bringBack: return "Retrieve from Drive"
         }
     }
 
-    /// Past-tense verb for summaries, e.g. "Copied to drive".
+    /// Past-tense verb for summaries, e.g. "Archived to drive".
     public var doneVerb: String {
         switch self {
-        case .copyToDrive: return "Copied to drive"
-        case .moveToDrive: return "Moved to drive"
-        case .bringBack: return "Brought back"
+        case .copyToDrive: return "Archived to drive"
+        case .moveToDrive: return "Migrated to drive"
+        case .bringBack: return "Retrieved"
         }
     }
 
@@ -35,8 +35,8 @@ public enum PondTransferAction: String, Codable, Equatable, Sendable {
     public var eligibleKind: String {
         switch self {
         case .copyToDrive: return "Local"
-        case .moveToDrive: return "Local or Synced"
-        case .bringBack: return "Remote"
+        case .moveToDrive: return "Local or Archived"
+        case .bringBack: return "Drive Only"
         }
     }
 
@@ -255,7 +255,7 @@ public struct PondTransferJob: Codable, Equatable, Sendable {
         ]
         if partialCount > 0 {
             parts.append(
-                "\(partialCount) copied to the drive but the iPhone copy could not be removed (now Synced, nothing lost):\n"
+                "\(partialCount) copied to the drive but the iPhone copy could not be removed (now Archived, nothing lost):\n"
                     + partialDetails.joined(separator: "\n"))
         }
         if skippedCount > 0 {

@@ -33,6 +33,8 @@ struct ManagedFilesView: View {
     /// the sort/search changes while confirming.
     @State private var pendingMoveOrderIDs: [String] = []
     @State private var pendingDeleteIDs: Set<String>?
+    @State private var duplicatesMode = false
+    @State private var pendingMerge: [[PondManagedEntry]]?
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
@@ -96,18 +98,49 @@ struct ManagedFilesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchField
             capacityLine
             driveBanner
                 .padding(.horizontal)
                 .padding(.top, 4)
             sortBar
+            HStack(spacing: 8) {
+                searchField
+                Button {
+                    duplicatesMode.toggle()
+                    if duplicatesMode {
+                        Task { await store.findDuplicates() }
+                    }
+                } label: {
+                    ZStack {
+                        Image(systemName: "doc.on.doc")
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption2)
+                            .offset(x: 6, y: 6)
+                    }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            duplicatesMode
+                                ? Color.accentColor
+                                : Color.secondary.opacity(0.2),
+                            in: Capsule())
+                        .foregroundStyle(
+                            duplicatesMode ? Color.white : Color.primary)
+                }
+                .accessibilityLabel("Find duplicates")
+            }
+            .padding(.trailing)
+            .padding(.bottom, 8)
             countLine
             if !selectedIDs.isEmpty {
                 selectionBar
             }
             transferCard
-            list
+            if duplicatesMode {
+                duplicatesList
+            } else {
+                list
+            }
         }
         .navigationTitle("Managed Files")
         .navigationBarTitleDisplayMode(.inline)
@@ -145,8 +178,8 @@ struct ManagedFilesView: View {
         .task { store.refreshIfNeeded() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                // No rescan on return; only drive presence.
                 driveStore.recheck()
-                Task { await store.refresh() }
             }
         }
         .onChange(of: searchText) { _, _ in
@@ -154,6 +187,23 @@ struct ManagedFilesView: View {
         }
         .onChange(of: columnFilter) { _, _ in
             limit = PondManagedIndex.pageSize
+        }
+        .confirmationDialog(
+            "Merge duplicates?",
+            isPresented: Binding(
+                get: { pendingMerge != nil },
+                set: { if !$0 { pendingMerge = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Keep Oldest, Delete Extras", role: .destructive) {
+                if let pendingMerge {
+                    Task { await store.mergeDuplicates(groups: pendingMerge) }
+                }
+                pendingMerge = nil
+            }
+            Button("Cancel", role: .cancel) { pendingMerge = nil }
+        } message: {
+            Text("Oldest copy in each group is kept. Extra copies are deleted from \(PondDevice.name) and drive.")
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -189,11 +239,11 @@ struct ManagedFilesView: View {
             Text(alertMessage)
         }
         .confirmationDialog(
-            "Move to Drive?",
+            "Migrate to Drive?",
             isPresented: moveConfirmationBinding,
             titleVisibility: .visible
         ) {
-            Button("Move \(pendingMoveCount) File(s) to Drive", role: .destructive) {
+            Button("Migrate \(pendingMoveCount) File(s) to Drive", role: .destructive) {
                 if let pendingMoveIDs {
                     let orderIDs = pendingMoveOrderIDs
                     Task {
@@ -209,7 +259,7 @@ struct ManagedFilesView: View {
                 pendingMoveOrderIDs = []
             }
         } message: {
-            Text("\(pendingMoveCount) file(s) will be removed from this iPhone. They will remain on the drive, and you can bring them back later.")
+            Text("\(pendingMoveCount) file(s) will be removed from this \(PondDevice.name). They will remain on the drive, and you can bring them back later.")
         }
         .confirmationDialog(
             "Delete?",
@@ -218,27 +268,18 @@ struct ManagedFilesView: View {
                 set: { if !$0 { pendingDeleteIDs = nil } }),
             titleVisibility: .visible
         ) {
-            Button("Delete iPhone Only", role: .destructive) {
-                if let pendingDeleteIDs {
-                    let ids = pendingDeleteIDs
-                    selectedIDs = []
-                    Task {
-                        await store.deleteSelected(
-                            selectedIDs: ids, iPhoneOnly: true)
+            ForEach(deleteOptions, id: \.label) { option in
+                Button(option.label, role: .destructive) {
+                    if let pendingDeleteIDs {
+                        let ids = pendingDeleteIDs
+                        selectedIDs = []
+                        Task {
+                            await store.deleteSelected(
+                                selectedIDs: ids, scope: option.scope)
+                        }
                     }
+                    pendingDeleteIDs = nil
                 }
-                pendingDeleteIDs = nil
-            }
-            Button("Delete Both", role: .destructive) {
-                if let pendingDeleteIDs {
-                    let ids = pendingDeleteIDs
-                    selectedIDs = []
-                    Task {
-                        await store.deleteSelected(
-                            selectedIDs: ids, iPhoneOnly: false)
-                    }
-                }
-                pendingDeleteIDs = nil
             }
             Button("Cancel", role: .cancel) {
                 pendingDeleteIDs = nil
@@ -271,7 +312,6 @@ struct ManagedFilesView: View {
         .padding(.vertical, 8)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal)
-        .padding(.top, 8)
     }
 
     /// REQ-MI-3/REQ-MI-9: horizontal slide/tap sort bar. Tap sorts
@@ -360,13 +400,15 @@ struct ManagedFilesView: View {
     private var capacityLine: some View {
         VStack(alignment: .leading, spacing: 8) {
             capacityRow(
-                icon: "iphone", name: "iPhone",
+                icon: "iphone",
+                name: "\(PondDevice.name) · \(store.entries.filter(\.localPresent).count) files",
                 total: driveStore.localCapacity.total,
                 free: driveStore.localCapacity.free,
                 managed: PondManagedIndex.managedLocalBytes(store.entries))
             if let info = store.connectedInfo {
                 capacityRow(
-                    icon: "externaldrive", name: info.name,
+                    icon: "externaldrive",
+                    name: "\(info.name) · \(store.entries.filter(\.remotePresent).count) files",
                     total: info.totalCapacity,
                     free: info.freeCapacity,
                     managed: info.isManaged
@@ -427,12 +469,60 @@ struct ManagedFilesView: View {
         }
     }
 
+    private var countOrder: [PondManagedStatus] {
+        [.local, .synced, .iCloud, .syncedICloud, .remote]
+    }
+
+    private func countLabel(_ status: PondManagedStatus) -> String {
+        switch status {
+        case .local: return "\(PondDevice.name) Offline"
+        case .iCloud: return "iCloud"
+        case .remote: return "Drive Only"
+        default: return status.label
+        }
+    }
+
+    private var deleteOptions: [(label: String, scope: PondDeleteScope)] {
+        let selected = store.entries.filter {
+            pendingDeleteIDs?.contains($0.id) == true
+        }
+        let hasLocalOnly = selected.contains {
+            $0.localPresent && !$0.remotePresent
+        }
+        let hasDriveOnly = selected.contains {
+            !$0.localPresent && $0.remotePresent
+        }
+        let hasSynced = selected.contains {
+            $0.localPresent && $0.remotePresent
+        }
+        let kinds = [hasLocalOnly, hasDriveOnly, hasSynced]
+            .filter { $0 }.count
+        if kinds > 1 {
+            return [
+                ("Delete from \(PondDevice.name)", .device),
+                ("Delete from Drive", .drive),
+                ("Delete Both \(PondDevice.name) and Drive", .both),
+            ]
+        }
+        if hasDriveOnly {
+            return [("Delete from Drive", .drive)]
+        }
+        if hasSynced {
+            return [("Delete Both \(PondDevice.name) and Drive", .both)]
+        }
+        return [("Delete from \(PondDevice.name)", .device)]
+    }
+
     /// Total + showing + status breakdown counts, always
     /// visible (not only during selection).
     private var countLine: some View {
         let visible = store.entries.filter { $0.status != .missing }
+        // Detached drive: Archived counts back as the phone
+        // copy alone (Offline / iCloud); Archived rows hide.
+        let driveConnected = store.connectedInfo != nil
         let counts = Dictionary(
-            grouping: visible, by: \.status
+            grouping: visible,
+            by: { $0.effectiveStatus(driveConnected: driveConnected) }
         ).mapValues(\.count)
         return VStack(alignment: .leading, spacing: 4) {
             Text("\(visible.count) files · Showing \(page.visible.count) of \(page.total)")
@@ -440,9 +530,9 @@ struct ManagedFilesView: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             HStack(spacing: 12) {
-                ForEach(PondManagedStatus.allCases.filter {
-                    $0 != .missing
-                        && (store.connectedInfo != nil || $0 == .local)
+                ForEach(countOrder.filter {
+                    store.connectedInfo != nil
+                        || $0 == .local || $0 == .iCloud
                 }, id: \.self) { status in
                     HStack(spacing: 4) {
                         Circle()
@@ -450,7 +540,7 @@ struct ManagedFilesView: View {
                             .frame(
                                 width: countDotSize,
                                 height: countDotSize)
-                        Text("\(status.label) \(counts[status] ?? 0)")
+                        Text("\(countLabel(status)) \(counts[status] ?? 0)")
                             .monospacedDigit()
                     }
                 }
@@ -529,6 +619,12 @@ struct ManagedFilesView: View {
                     Spacer()
                 }
                 .font(.footnote)
+                if let lastFailure = job.failureDetails.last {
+                    Text(lastFailure)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .lineLimit(3)
+                }
                 HStack(spacing: 12) {
                     Button {
                         store.pauseTransfer()
@@ -622,7 +718,7 @@ struct ManagedFilesView: View {
                 } label: {
                     actionLabel(
                         from: "iphone", to: "externaldrive",
-                        title: "Copy")
+                        title: "Archive")
                         .background(
                             Color.accentColor,
                             in: Capsule())
@@ -631,7 +727,7 @@ struct ManagedFilesView: View {
                 .buttonStyle(.plain)
                 .disabled(copyCount == 0 || store.isBusy || !store.isDriveManaged)
                 .opacity(copyCount == 0 || store.isBusy || !store.isDriveManaged ? 0.4 : 1)
-                .accessibilityLabel("Copy to Drive \(copyCount)")
+                .accessibilityLabel("Archive to Drive \(copyCount)")
 
                 Button(role: .destructive) {
                     pendingMoveIDs = selectedIDs
@@ -639,12 +735,12 @@ struct ManagedFilesView: View {
                 } label: {
                     actionLabel(
                         from: "iphone", to: "externaldrive",
-                        title: "Move")
+                        title: "Migrate")
                 }
                 .buttonStyle(.plain)
                 .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
                 .opacity(moveCount == 0 || store.isBusy || !store.isDriveManaged ? 0.4 : 1)
-                .accessibilityLabel("Move to Drive \(moveCount)")
+                .accessibilityLabel("Migrate to Drive \(moveCount)")
             }
             .padding(4)
             .background(Color.secondary.opacity(0.15), in: Capsule())
@@ -751,7 +847,61 @@ struct ManagedFilesView: View {
             }
         }
         .listStyle(.plain)
-        .refreshable { await store.refresh() }
+    }
+
+    private var duplicatesList: some View {
+        List {
+            if store.duplicateGroups.isEmpty && !store.isBusy {
+                Text("No duplicates found.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(
+                Array(store.duplicateGroups.enumerated()),
+                id: \.offset
+            ) { _, group in
+                Section {
+                    ForEach(
+                        Array(group.enumerated()), id: \.element.id
+                    ) { index, entry in
+                        HStack(alignment: .top, spacing: 12) {
+                            ManagedThumbnailView(entry: entry)
+                                .contentShape(Rectangle())
+                                .onTapGesture { preview(entry) }
+                                .accessibilityLabel(
+                                    "Preview \(entry.name)")
+                            VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(entry.name)
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                Text(index == 0 ? "Keep" : "Delete")
+                                    .font(.caption)
+                                    .foregroundStyle(
+                                        index == 0 ? Color.green : Color.red)
+                            }
+                            Text("\(entry.status.label) · \(PondFormat.byteSize(entry.size)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Text(entry.locationLabels.joined(separator: "\n"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Button("Merge This Group") {
+                        pendingMerge = [group]
+                    }
+                } header: {
+                    Text("\(group.count) copies · \(PondFormat.byteSize(group.first?.size ?? 0)) each")
+                }
+            }
+            if store.duplicateGroups.count > 1 {
+                Button("Merge All Groups", role: .destructive) {
+                    pendingMerge = store.duplicateGroups
+                }
+            }
+        }
+        .listStyle(.plain)
     }
 
     // MARK: - Drive banners (REQ-UI-1)
@@ -869,7 +1019,9 @@ struct ManagedFilesView: View {
                 Text(entry.name)
                     .font(.body)
                     .lineLimit(2)
-                Text("\(entry.typeLabel) · \(PondFormat.byteSize(entry.size)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))")
+                Text(entry.pairedSize.map {
+                        "\(entry.typeLabel) \(PondFormat.byteSize(entry.size)) + MOV \(PondFormat.byteSize($0)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))"
+                    } ?? "\(entry.typeLabel) · \(PondFormat.byteSize(entry.size)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text(entry.locationText)
@@ -900,6 +1052,8 @@ struct ManagedFilesView: View {
         case .local: return .blue
         case .remote: return .orange
         case .missing: return .red
+        case .iCloud: return .purple
+        case .syncedICloud: return .teal
         }
     }
 
@@ -913,7 +1067,7 @@ struct ManagedFilesView: View {
                         selectedIDs: [entry.id], orderedIDs: orderIDs)
                 }
             } label: {
-                Label("Copy to Drive", systemImage: "arrow.up.doc")
+                Label("Archive to Drive", systemImage: "arrow.up.doc")
             }
             .disabled(!store.isDriveManaged || store.isBusy)
         }
@@ -922,7 +1076,7 @@ struct ManagedFilesView: View {
                 pendingMoveIDs = [entry.id]
                 pendingMoveOrderIDs = listOrderIDs
             } label: {
-                Label("Move to Drive", systemImage: "arrow.up.doc.fill")
+                Label("Migrate to Drive", systemImage: "arrow.up.doc.fill")
             }
             .disabled(!store.isDriveManaged || store.isBusy)
         }
@@ -1402,11 +1556,19 @@ private struct ManagedFilterSheet: View {
                     }
                 })
         case .location:
-            checklist(
-                title: "Locations",
-                options: PondManagedIndex.distinctLocations(entries),
-                isSelected: { filter.locations.contains($0) },
-                toggle: { toggle($0, in: \.locations) })
+            Section("Locations") {
+                let tree = PondManagedIndex.locationTree(entries)
+                if tree.isEmpty {
+                    Text("Nothing to filter by yet.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(tree) { node in
+                    LocationNodeRow(
+                        node: node,
+                        isSelected: { filter.locations.contains($0) },
+                        toggle: { toggle($0, in: \.locations) })
+                }
+            }
         }
     }
 
@@ -1438,6 +1600,68 @@ private struct ManagedFilterSheet: View {
                     }
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// One hierarchical Location node: chevron expands child
+    /// folders, circle selects the whole subtree prefix.
+    private struct LocationNodeRow: View {
+        let node: PondLocationNode
+        let isSelected: (String) -> Bool
+        let toggle: (String) -> Void
+        @State private var expanded = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    if node.children.isEmpty {
+                        Image(systemName: "chevron.right")
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    } else {
+                        Button {
+                            expanded.toggle()
+                        } label: {
+                            Image(systemName: expanded
+                                ? "chevron.down" : "chevron.right")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(expanded
+                            ? "Collapse \(node.name)"
+                            : "Expand \(node.name)")
+                    }
+                    Button {
+                        toggle(node.path)
+                    } label: {
+                        HStack {
+                            Image(systemName: isSelected(node.path)
+                                ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(isSelected(node.path)
+                                    ? Color.accentColor : Color.secondary)
+                            Text(node.name)
+                                .foregroundStyle(Color.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(node.count)")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if expanded {
+                    ForEach(node.children) { child in
+                        LocationNodeRow(
+                            node: child,
+                            isSelected: isSelected,
+                            toggle: toggle)
+                    }
+                    .padding(.leading, 24)
+                    .padding(.top, 8)
+                }
             }
         }
     }
@@ -1504,3 +1728,5 @@ private struct ManagedFilterSheet: View {
         }
     }
 }
+
+

@@ -123,6 +123,24 @@ final class PondCoreTests: XCTestCase {
         XCTAssertFalse(PondManagedDrive.isAcceptableDriveVolume(isInternal: true))
         XCTAssertTrue(PondManagedDrive.isAcceptableDriveVolume(isInternal: false))
         XCTAssertTrue(PondManagedDrive.isAcceptableDriveVolume(isInternal: nil))
+        // Detached drive: mount point may still "exist" while
+        // listing fails / capacity reads 0 (device screenshot
+        // 2026-12-16: stale kingston line + index-save alert).
+        XCTAssertTrue(PondManagedDrive.isDriveReachable(
+            rootExists: true, listingSucceeded: true,
+            totalCapacity: 123_800_000_000))
+        XCTAssertTrue(PondManagedDrive.isDriveReachable(
+            rootExists: true, listingSucceeded: true,
+            totalCapacity: nil))
+        XCTAssertFalse(PondManagedDrive.isDriveReachable(
+            rootExists: true, listingSucceeded: false,
+            totalCapacity: 123_800_000_000))
+        XCTAssertFalse(PondManagedDrive.isDriveReachable(
+            rootExists: true, listingSucceeded: true,
+            totalCapacity: 0))
+        XCTAssertFalse(PondManagedDrive.isDriveReachable(
+            rootExists: false, listingSucceeded: false,
+            totalCapacity: nil))
     }
 
     // REQ-DR-3 regression: important-usage reading is 0 on external

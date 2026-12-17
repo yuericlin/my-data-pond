@@ -31,6 +31,20 @@ public enum PondManagedDrive {
         isInternal != true
     }
 
+    /// Detached-drive probe verdict. `fileExists` alone is not
+    /// enough: iOS can keep reporting the mount point after the
+    /// drive is unplugged, while listing it fails and its volume
+    /// capacity reads 0. Reachable requires the root to exist,
+    /// list successfully, and not report a zero-capacity volume
+    /// (nil capacity is accepted: some providers omit it).
+    public static func isDriveReachable(
+        rootExists: Bool,
+        listingSucceeded: Bool,
+        totalCapacity: Int64?
+    ) -> Bool {
+        rootExists && listingSucceeded && totalCapacity != 0
+    }
+
     /// Contents of `.my-data-pond/drive.json`.
     public struct Metadata: Codable, Equatable {
         public var driveID: String

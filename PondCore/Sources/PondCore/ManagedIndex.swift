@@ -80,13 +80,19 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
     case remote
     case synced
     case missing
+    /// Local copy whose original must download from iCloud
+    /// (filter/count pseudo-status; entry.status stays local).
+    case iCloud
+    case syncedICloud
 
     public var label: String {
         switch self {
-        case .local: return "Local"
-        case .remote: return "Remote"
-        case .synced: return "Synced"
+        case .local: return "Local Offline"
+        case .remote: return "Drive"
+        case .synced: return "Archived Offline"
         case .missing: return "Missing"
+        case .iCloud: return "Local iCloud"
+        case .syncedICloud: return "Archived iCloud"
         }
     }
 
@@ -96,7 +102,9 @@ public enum PondManagedStatus: String, Codable, Equatable, Sendable, CaseIterabl
         case .synced: return 0
         case .local: return 1
         case .remote: return 2
-        case .missing: return 3
+        case .iCloud: return 3
+        case .syncedICloud: return 1
+        case .missing: return 4
         }
     }
 }
@@ -121,6 +129,12 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     public var sha256: String?
     public var local: PondManagedLocation?
     public var remote: PondManagedLocation?
+    /// Live Photo paired video on the drive, grouped into
+    /// this entry instead of its own Remote entry.
+    public var pairedRemote: PondManagedLocation?
+    public var pairedSize: Int64?
+    /// Original not on device; copying downloads from iCloud.
+    public var needsDownload: Bool?
     public var indexedAt: Date
     public var updatedAt: Date
 
@@ -135,6 +149,9 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         sha256: String? = nil,
         local: PondManagedLocation? = nil,
         remote: PondManagedLocation? = nil,
+        pairedRemote: PondManagedLocation? = nil,
+        pairedSize: Int64? = nil,
+        needsDownload: Bool? = nil,
         indexedAt: Date,
         updatedAt: Date
     ) {
@@ -148,6 +165,9 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         self.sha256 = sha256
         self.local = local
         self.remote = remote
+        self.pairedRemote = pairedRemote
+        self.pairedSize = pairedSize
+        self.needsDownload = needsDownload
         self.indexedAt = indexedAt
         self.updatedAt = updatedAt
     }
@@ -158,8 +178,10 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     /// REQ-MI-3: derived from which copies the last scan found.
     public var status: PondManagedStatus {
         switch (localPresent, remotePresent) {
-        case (true, true): return .synced
-        case (true, false): return .local
+        case (true, true):
+            return needsDownload == true ? .syncedICloud : .synced
+        case (true, false):
+            return needsDownload == true ? .iCloud : .local
         case (false, true): return .remote
         case (false, false): return .missing
         }
@@ -172,11 +194,30 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     ///   only) — ending Remote. Remote/Missing cannot move.
     /// - Bring Back from Drive: Remote only (drive copy stays,
     ///   becomes Synced).
-    public var canCopyToDrive: Bool { status == .local }
+    /// Status for the counts row. With no drive connected the
+    /// archived copy is unreachable, so Archived counts as the
+    /// phone copy alone (Offline / iCloud) and Archived goes
+    /// to zero until the drive returns.
+    public func effectiveStatus(driveConnected: Bool) -> PondManagedStatus {
+        guard !driveConnected else { return status }
+        switch status {
+        case .synced: return .local
+        case .syncedICloud: return .iCloud
+        default: return status
+        }
+    }
+
+    public var canCopyToDrive: Bool { status == .local || status == .iCloud }
     public var canMoveToDrive: Bool { localPresent }
     public var canBringBack: Bool { status == .remote }
 
     /// Display type, e.g. "JPG"; "File" when there is no extension.
+    /// Size including grouped paired video (capacity only;
+    /// rows show the two sizes separately).
+    public var displaySize: Int64 {
+        size + max(pairedSize ?? 0, 0)
+    }
+
     public var typeLabel: String {
         if type.isEmpty { return "File" }
         if type.contains(".") { return type } // UTI string
@@ -200,6 +241,40 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         if let local { labels.append("iPhone \(local.rootName)") }
         if let remote { labels.append("Drive \(remote.rootName)") }
         return labels
+    }
+
+    /// Full copy paths for the hierarchical Location filter,
+    /// one per copy, e.g. "Drive kingston/old-backups/106APPLE/IMG.jpg"
+    /// / "iPhone Photos/IMG.jpg". Selecting a tree node (a path
+    /// prefix) matches every copy under it.
+    public var locationPaths: [String] {
+        var paths: [String] = []
+        if let local { paths.append("iPhone \(local.displayPath)") }
+        if let remote { paths.append("Drive \(remote.displayPath)") }
+        return paths
+    }
+
+    /// Folder prefixes of `locationPaths` (filename dropped),
+    /// root first, e.g. ["Drive kingston",
+    /// "Drive kingston/old-backups",
+    /// "Drive kingston/old-backups/106APPLE"]. A copy directly
+    /// in its root yields just the root prefix.
+    public var locationPrefixes: [String] {
+        var prefixes: [String] = []
+        for path in locationPaths {
+            let components = path.split(
+                separator: "/", omittingEmptySubsequences: true)
+            // Drop the filename; keep at least the root.
+            let folders = components.count > 1
+                ? Array(components.dropLast()) : components
+            var prefix = ""
+            for component in folders {
+                prefix = prefix.isEmpty
+                    ? String(component) : "\(prefix)/\(component)"
+                prefixes.append(prefix)
+            }
+        }
+        return prefixes
     }
 
     public func location(on side: PondManagedSide) -> PondManagedLocation? {
@@ -241,6 +316,7 @@ public struct PondScannedFile: Equatable, Sendable {
     public var accessed: Date?
     public var type: String
     public var sha256: String?
+    public var needsDownload: Bool?
 
     public init(
         side: PondManagedSide,
@@ -251,7 +327,8 @@ public struct PondScannedFile: Equatable, Sendable {
         modified: Date,
         accessed: Date? = nil,
         type: String,
-        sha256: String? = nil
+        sha256: String? = nil,
+        needsDownload: Bool? = nil
     ) {
         self.side = side
         self.location = location
@@ -262,6 +339,7 @@ public struct PondScannedFile: Equatable, Sendable {
         self.accessed = accessed
         self.type = type
         self.sha256 = sha256
+        self.needsDownload = needsDownload
     }
 }
 
@@ -286,6 +364,30 @@ public enum PondManagedSortField: String, CaseIterable, Sendable {
 }
 
 
+/// One node of the hierarchical Location filter tree: a folder
+/// prefix (e.g. "Drive kingston/old-backups"), how many entries
+/// have a copy at or under it, and its child folders.
+public struct PondLocationNode: Equatable, Sendable, Identifiable {
+    /// Full path prefix; also the filter value when selected.
+    public var path: String
+    /// Last path component, shown in the tree row.
+    public var name: String
+    public var count: Int
+    public var children: [PondLocationNode]
+
+    public var id: String { path }
+
+    public init(
+        path: String, name: String, count: Int,
+        children: [PondLocationNode] = []
+    ) {
+        self.path = path
+        self.name = name
+        self.count = count
+        self.children = children
+    }
+}
+
 /// REQ-MI-9: long-press column filters on the sort bar. Every set
 /// field must match (AND), on top of the keyword search. An empty
 /// filter matches everything.
@@ -300,8 +402,9 @@ public struct PondManagedFilter: Equatable, Sendable {
     public var createdFrom: Date?
     public var createdTo: Date?
     public var statuses: Set<PondManagedStatus> = []
-    /// Selected `locationLabels`; an entry matches when either
-    /// copy's label is selected.
+    /// Selected location path prefixes (tree nodes); an entry
+    /// matches when either copy's full path is at or under a
+    /// selected prefix.
     public var locations: Set<String> = []
     /// Inclusive size bounds in bytes; nil is unbounded.
     public var minSize: Int64?
@@ -357,7 +460,11 @@ public struct PondManagedFilter: Equatable, Sendable {
             return false
         }
         if !locations.isEmpty
-            && Set(entry.locationLabels).isDisjoint(with: locations) {
+            && !entry.locationPaths.contains(where: { path in
+                locations.contains {
+                    path == $0 || path.hasPrefix("\($0)/")
+                }
+            }) {
             return false
         }
         if let minSize, entry.size < minSize { return false }
@@ -444,33 +551,28 @@ public enum PondManagedIndex {
     public static func dedupeSameSlot(
         _ entries: [PondManagedEntry]
     ) -> [PondManagedEntry] {
+        // Dictionary by slot key: O(n) instead of O(n^2),
+        // which matters at 10k+ entries.
         var result: [PondManagedEntry] = []
+        var indexBySlot: [String: Int] = [:]
         for candidate in entries {
-            if let index = result.firstIndex(where: {
-                sharesSlot($0, candidate)
-            }) {
+            let keys = [
+                candidate.local.map { "local|\($0.slotKey)" },
+                candidate.remote.map { "remote|\($0.slotKey)" },
+            ].compactMap { $0 }
+            if let index = keys.compactMap({ indexBySlot[$0] }).first {
                 result[index] = combined(result[index], candidate)
-            } else {
-                result.append(candidate)
-            }
-        }
-        // Combining can make an entry share a slot with an
-        // earlier one it did not share before; repeat until
-        // stable (each pass strictly shrinks or stops).
-        var previousCount = entries.count + 1
-        while result.count < previousCount {
-            previousCount = result.count
-            var next: [PondManagedEntry] = []
-            for candidate in result {
-                if let index = next.firstIndex(where: {
-                    sharesSlot($0, candidate)
-                }) {
-                    next[index] = combined(next[index], candidate)
-                } else {
-                    next.append(candidate)
+                for key in [
+                    result[index].local.map { "local|\($0.slotKey)" },
+                    result[index].remote.map { "remote|\($0.slotKey)" },
+                ].compactMap({ $0 }) {
+                    indexBySlot[key] = index
                 }
+            } else {
+                let index = result.count
+                result.append(candidate)
+                for key in keys { indexBySlot[key] = index }
             }
-            result = next
         }
         return result
     }
@@ -499,6 +601,8 @@ public enum PondManagedIndex {
             guard entry.local != nil else { return nil }
             var copy = entry
             copy.remote = nil
+            copy.pairedRemote = nil
+            copy.pairedSize = nil
             return copy
         }
     }
@@ -515,6 +619,7 @@ public enum PondManagedIndex {
             guard entry.remote != nil else { return nil }
             var copy = entry
             copy.local = nil
+            copy.needsDownload = nil
             return copy
         }
     }
@@ -530,10 +635,40 @@ public enum PondManagedIndex {
         remote: [PondManagedEntry]
     ) -> [PondManagedEntry] {
         var result = dedupeSameSlot(local)
+        var indexBySlot: [String: Int] = [:]
+        var indexByNameSize: [String: Int] = [:]
+        var indexByID: [String: Int] = [:]
+        var indexByHash: [String: Int] = [:]
+        for (index, entry) in result.enumerated() {
+            if let local = entry.local {
+                indexBySlot["local|\(local.slotKey)"] = index
+            }
+            if let remote = entry.remote {
+                indexBySlot["remote|\(remote.slotKey)"] = index
+            }
+            indexByNameSize[
+                "\(entry.name.lowercased())|\(entry.size)"] = index
+            indexByID[entry.id] = index
+            if let hash = entry.sha256 {
+                indexByHash[hash] = index
+            }
+        }
         for candidate in dedupeSameSlot(remote) {
-            if let index = result.firstIndex(where: {
-                sharesSlot($0, candidate) || isSameFile($0, candidate)
-            }) {
+            let slotKeys = [
+                candidate.local.map { "local|\($0.slotKey)" },
+                candidate.remote.map { "remote|\($0.slotKey)" },
+            ].compactMap { $0 }
+            let slotIndex = slotKeys
+                .compactMap { indexBySlot[$0] }.first
+            let nameIndex = indexByNameSize[
+                "\(candidate.name.lowercased())|\(candidate.size)"]
+            let index = indexByID[candidate.id]
+                ?? candidate.sha256.flatMap { indexByHash[$0] }
+                ?? slotIndex
+                ?? nameIndex.flatMap {
+                    isSameFile(result[$0], candidate) ? $0 : nil
+                }
+            if let index {
                 result[index] = combined(result[index], candidate)
             } else {
                 result.append(candidate)
@@ -609,7 +744,8 @@ public enum PondManagedIndex {
         disabledSourceIDs: Set<String> = [],
         photosManaged: Bool = true,
         photosScanned: Bool = true,
-        now: Date
+        now: Date,
+        onProgress: ((Int, Int) -> Void)? = nil
     ) -> [PondManagedEntry] {
         var result = entries.compactMap { entry -> PondManagedEntry? in
             var entry = entry
@@ -630,10 +766,33 @@ public enum PondManagedIndex {
 
         result = dedupeSameSlot(result)
         var foundSlots: [PondManagedSide: Set<String>] = [.local: [], .remote: []]
-        for scanned in scannedLocal + scannedRemote {
-            foundSlots[scanned.side, default: []].insert(scanned.location.slotKey)
-            apply(scanned, to: &result, now: now)
+        // Slot and name+size dictionaries keep matching O(n)
+        // at 10k+ entries instead of scanning the list per file.
+        var indexBySlot: [String: Int] = [:]
+        var indexByNameSize: [String: [Int]] = [:]
+        for (index, entry) in result.enumerated() {
+            if let local = entry.local {
+                indexBySlot["local|\(local.slotKey)"] = index
+            }
+            if let remote = entry.remote {
+                indexBySlot["remote|\(remote.slotKey)"] = index
+            }
+            indexByNameSize[
+                "\(entry.name.lowercased())|\(entry.size)",
+                default: []].append(index)
         }
+        let allScanned = scannedLocal + scannedRemote
+        for (offset, scanned) in allScanned.enumerated() {
+            if offset % 500 == 0 {
+                onProgress?(offset, allScanned.count)
+            }
+            foundSlots[scanned.side, default: []].insert(scanned.location.slotKey)
+            apply(
+                scanned, to: &result, now: now,
+                indexBySlot: &indexBySlot,
+                indexByNameSize: &indexByNameSize)
+        }
+        onProgress?(allScanned.count, allScanned.count)
 
         // Mark indexed copies that the scan did not find.
         for index in result.indices {
@@ -718,23 +877,28 @@ public enum PondManagedIndex {
         _ entries: [PondManagedEntry]
     ) -> Int64 {
         entries.reduce(0) { sum, entry in
-            entry.remotePresent ? sum + max(entry.size, 0) : sum
+            entry.remotePresent ? sum + max(entry.size, 0) + max(entry.pairedSize ?? 0, 0) : sum
         }
     }
 
     private static func apply(
         _ scanned: PondScannedFile,
         to result: inout [PondManagedEntry],
-        now: Date
+        now: Date,
+        indexBySlot: inout [String: Int],
+        indexByNameSize: inout [String: [Int]]
     ) {
         // 1. Exact slot match: same side, same location.
-        var matchIndex = result.firstIndex {
-            $0.location(on: scanned.side)?.slotKey == scanned.location.slotKey
-        }
+        var matchIndex = indexBySlot[
+            "\(scanned.side)|\(scanned.location.slotKey)"]
         // 2. Same file with no copy on this side yet.
         if matchIndex == nil {
-            matchIndex = result.firstIndex { entry in
-                guard entry.location(on: scanned.side) == nil else { return false }
+            let candidates = indexByNameSize[
+                "\(scanned.name.lowercased())|\(scanned.size)"] ?? []
+            matchIndex = candidates.first { index in
+                let entry = result[index]
+                guard entry.location(on: scanned.side) == nil
+                else { return false }
                 return isSameFile(
                     id: entry.id, name: entry.name, size: entry.size,
                     modified: entry.modified, sha256: entry.sha256,
@@ -753,10 +917,16 @@ public enum PondManagedIndex {
                 entry.accessed = accessed
             }
             entry.type = scanned.type
+            if let needs = scanned.needsDownload {
+                entry.needsDownload = needs
+            }
             if entry.created == nil { entry.created = scanned.created }
             if let hash = scanned.sha256 { entry.sha256 = hash }
             entry.updatedAt = now
             result[matchIndex] = entry
+            indexBySlot[
+                "\(scanned.side)|\(scanned.location.slotKey)"]
+                = matchIndex
         } else {
             var entry = PondManagedEntry(
                 name: scanned.name,
@@ -766,13 +936,130 @@ public enum PondManagedIndex {
                 accessed: scanned.accessed,
                 type: scanned.type,
                 sha256: scanned.sha256,
+                needsDownload: scanned.needsDownload,
                 indexedAt: now,
                 updatedAt: now)
             var location = scanned.location
             location.present = true
             entry.setLocation(location, on: scanned.side)
+            indexBySlot[
+                "\(scanned.side)|\(scanned.location.slotKey)"]
+                = result.count
+            indexByNameSize[
+                "\(entry.name.lowercased())|\(entry.size)",
+                default: []].append(result.count)
             result.append(entry)
         }
+    }
+
+    /// Merge duplicate drive copies: entries with the same
+    /// name+size where one has the iPhone copy and another is
+    /// Remote-only are the same file copied twice (the second
+    /// copy unique-named "name 2.ext"). The keeper adopts the
+    /// original-name drive location; extra drive files are
+    /// returned as orphan paths for the caller to delete.
+    public static func mergeDuplicateRemoteCopies(
+        _ entries: [PondManagedEntry]
+    ) -> (entries: [PondManagedEntry], orphanRemotePaths: [String]) {
+        var result = entries
+        var orphans: [String] = []
+        var removedIDs: Set<String> = []
+        let groups = Dictionary(grouping: entries) {
+            "\($0.name.lowercased())|\($0.size)"
+        }
+        for (_, group) in groups where group.count > 1 {
+            guard let keeper = group.first(where: { $0.localPresent })
+            else { continue }
+            let remotes = group.filter {
+                $0.id != keeper.id && $0.remotePresent
+                    && !$0.localPresent
+            }
+            guard !remotes.isEmpty else { continue }
+            guard let keeperIndex = result.firstIndex(
+                where: { $0.id == keeper.id }) else { continue }
+            // Prefer the original-name drive file.
+            let original = remotes.first {
+                $0.remote?.relativePath.lowercased()
+                    == keeper.name.lowercased()
+            }
+            var adopted = result[keeperIndex].remote
+            if let original {
+                if let old = adopted,
+                   old.relativePath.lowercased()
+                       != original.remote!.relativePath.lowercased() {
+                    orphans.append(old.relativePath)
+                }
+                adopted = original.remote
+            } else if adopted == nil {
+                adopted = remotes.first?.remote
+            }
+            result[keeperIndex].remote = adopted
+            for remote in remotes {
+                removedIDs.insert(remote.id)
+                if let path = remote.remote?.relativePath,
+                   path.lowercased()
+                       != adopted?.relativePath.lowercased() {
+                    orphans.append(path)
+                }
+            }
+        }
+        result.removeAll { removedIDs.contains($0.id) }
+        // Group Live Photo paired videos: Remote .MOV whose
+        // base name matches a Synced photo entry joins that
+        // entry, so Remote only counts truly missing files.
+        var pairedRemoved: Set<String> = []
+        for video in result where video.status == .remote
+            && video.name.lowercased().hasSuffix(".mov") {
+            let base = (video.name as NSString)
+                .deletingPathExtension.lowercased()
+            guard let index = result.firstIndex(where: { entry in
+                entry.id != video.id && entry.localPresent
+                    && (entry.name as NSString)
+                        .deletingPathExtension.lowercased() == base
+                    && !entry.name.lowercased().hasSuffix(".mov")
+            }) else { continue }
+            result[index].pairedRemote = video.remote
+            result[index].pairedSize = video.size
+            pairedRemoved.insert(video.id)
+        }
+        result.removeAll { pairedRemoved.contains($0.id) }
+        return (result, orphans)
+    }
+
+    /// Unique-named extra copies left on the drive by the
+    /// date-folder migration collision ("IMG_4402 2.MOV" beside
+    /// "IMG_4402.MOV", same size, same folder). Entry-level
+    /// merging cannot see these: the name differs, and a paired
+    /// Live Photo MOV is not its own entry. Returns the extra
+    /// relative paths for the caller to delete. A "name N.ext"
+    /// file with no same-size original beside it is kept.
+    public static func uniqueNamedExtraPaths(
+        files: [(path: String, size: Int64)]
+    ) -> [String] {
+        var byKey: [String: Int64] = [:]
+        for file in files {
+            byKey[file.path.lowercased()] = file.size
+        }
+        var extras: [String] = []
+        for file in files where file.size > 0 {
+            let dir = (file.path as NSString).deletingLastPathComponent
+            let name = (file.path as NSString).lastPathComponent
+            let ext = (name as NSString).pathExtension
+            let base = (name as NSString).deletingPathExtension
+            guard let space = base.lastIndex(of: " ") else { continue }
+            let suffix = base[base.index(after: space)...]
+            guard let number = Int(suffix), number >= 2,
+                  String(number) == suffix else { continue }
+            let originalBase = String(base[..<space])
+            let originalName = ext.isEmpty
+                ? originalBase : "\(originalBase).\(ext)"
+            let originalPath = dir.isEmpty
+                ? originalName : "\(dir)/\(originalName)"
+            if byKey[originalPath.lowercased()] == file.size {
+                extras.append(file.path)
+            }
+        }
+        return extras
     }
 
     // MARK: - Filter, sort, paging (REQ-MI-3)
@@ -812,6 +1099,44 @@ public enum PondManagedIndex {
         _ entries: [PondManagedEntry]
     ) -> [(label: String, count: Int)] {
         distinctCounts(entries.flatMap(\.locationLabels))
+    }
+
+    /// REQ-MI-9: hierarchical Location filter tree built from
+    /// full copy paths. Every folder prefix is a node; an entry
+    /// counts once per node even if both copies sit under it.
+    /// Roots and children sorted by name.
+    public static func locationTree(
+        _ entries: [PondManagedEntry]
+    ) -> [PondLocationNode] {
+        var counts: [String: Int] = [:]
+        for entry in entries {
+            for prefix in Set(entry.locationPrefixes) {
+                counts[prefix, default: 0] += 1
+            }
+        }
+        func node(_ path: String) -> PondLocationNode {
+            let name = path.split(separator: "/").last
+                .map(String.init) ?? path
+            let children = counts.keys
+                .filter {
+                    $0.hasPrefix("\(path)/")
+                        && !$0.dropFirst(path.count + 1)
+                            .contains("/")
+                }
+                .sorted {
+                    PondSort.compareNames($0, $1) == .orderedAscending
+                }
+                .map(node)
+            return PondLocationNode(
+                path: path, name: name,
+                count: counts[path] ?? 0, children: children)
+        }
+        return counts.keys
+            .filter { !$0.contains("/") }
+            .sorted {
+                PondSort.compareNames($0, $1) == .orderedAscending
+            }
+            .map(node)
     }
 
     private static func distinctCounts(

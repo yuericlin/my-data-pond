@@ -180,6 +180,77 @@ enum PhotosService {
             Date().timeIntervalSince(writeStarted))
     }
 
+    /// Probe whether each asset's original is on device:
+    /// request its data with network disallowed; first chunk
+    /// means local, error means iCloud download needed.
+    /// Returns IDs that need download. Concurrent, cancellable
+    /// per request after the first chunk.
+    static func probeNeedsDownload(
+        localIdentifiers: [String],
+        onProgress: @escaping @Sendable (Int, Int) -> Void
+    ) async -> Set<String> {
+        var needs: Set<String> = []
+        var done = 0
+        let batchSize = 24
+        var index = 0
+        while index < localIdentifiers.count {
+            let batch = Array(
+                localIdentifiers[index..<min(
+                    index + batchSize, localIdentifiers.count)])
+            index += batch.count
+            let results = await withTaskGroup(
+                of: (String, Bool).self
+            ) { group in
+                for id in batch {
+                    group.addTask {
+                        (id, await probeOne(localIdentifier: id))
+                    }
+                }
+                var collected: [(String, Bool)] = []
+                for await result in group {
+                    collected.append(result)
+                }
+                return collected
+            }
+            for (id, needsDownload) in results where needsDownload {
+                needs.insert(id)
+            }
+            done += batch.count
+            onProgress(done, localIdentifiers.count)
+        }
+        return needs
+    }
+
+    private static func probeOne(
+        localIdentifier: String
+    ) async -> Bool {
+        let fetched = PHAsset.fetchAssets(
+            withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let asset = fetched.firstObject,
+              let resource = primaryResources(of: asset).first
+        else { return false }
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        return await withCheckedContinuation { continuation in
+            var resumed = false
+            var requestID: PHAssetResourceDataRequestID = 0
+            requestID = PHAssetResourceManager.default().requestData(
+                for: resource, options: options,
+                dataReceivedHandler: { _ in
+                    guard !resumed else { return }
+                    resumed = true
+                    PHAssetResourceManager.default()
+                        .cancelDataRequest(requestID)
+                    continuation.resume(returning: false)
+                },
+                completionHandler: { error in
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume(returning: error != nil)
+                })
+        }
+    }
+
     /// Delete assets in ONE PhotoKit change request, so iOS shows a
     /// single system confirmation for the whole Move batch
     /// (REQ-MI-10). Returns false when the user cancels that

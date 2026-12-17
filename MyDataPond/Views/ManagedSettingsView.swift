@@ -85,14 +85,14 @@ struct ManagedSettingsView: View {
             Section {
                 builtInRow(
                     name: "MyDataPond",
-                    detail: "On this iPhone — always managed")
+                    detail: "On this \(PondDevice.name) — always managed")
                 photosRow
                 ForEach(store.visibleSources(side: .local)) { source in
                     sourceRow(source)
                 }
                 addButtons(side: .local)
             } header: {
-                Text("iPhone")
+                Text(PondDevice.name)
             }
 
             // REQ-MI-16: previous session + all-time statistics,
@@ -125,7 +125,7 @@ struct ManagedSettingsView: View {
 
             Section("About") {
                 LabeledContent("Version", value: Self.versionText)
-                Text("My Data Pond is an independent file manager, not affiliated with or endorsed by Apple or any drive manufacturer. Your files stay on your iPhone and your drive — the app has no cloud and sends nothing anywhere. Always keep another copy of important files; use is at your own responsibility.")
+                Text("My Data Pond is an independent file manager, not affiliated with or endorsed by Apple or any drive manufacturer. Your files stay on your \(PondDevice.name) and your drive — the app has no cloud and sends nothing anywhere. Always keep another copy of important files; use is at your own responsibility.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 NavigationLink("Licenses and notices") {
@@ -516,8 +516,7 @@ struct ManagedSettingsView: View {
     private static var versionText: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "—"
-        let build = info?["CFBundleVersion"] as? String ?? "—"
-        return "\(version) (\(build))"
+        return version
     }
 }
 

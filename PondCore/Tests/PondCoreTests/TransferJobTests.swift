@@ -86,7 +86,7 @@ final class TransferJobTests: XCTestCase {
             action: .bringBack, driveIdentityKey: "d", driveName: "USB",
             items: [.init(entryID: "a", size: 1)], startedAt: now)
         clean.markProcessed(entryID: "a", name: "a", outcome: .done, now: now)
-        XCTAssertEqual(clean.summary(), "Brought back 1 of 1 file(s).")
+        XCTAssertEqual(clean.summary(), "Retrieved 1 of 1 file(s).")
 
         var job = job()
         job.markProcessed(entryID: "a", name: "a.jpg", outcome: .done, now: now)
@@ -94,7 +94,7 @@ final class TransferJobTests: XCTestCase {
             entryID: "b", name: "b.jpg",
             outcome: .partial(note: "kept"), now: now)
         let text = job.summary(cancelledRemaining: 1)
-        XCTAssertTrue(text.contains("Copied to drive 1 of 3 file(s)."))
+        XCTAssertTrue(text.contains("Archived to drive 1 of 3 file(s)."))
         XCTAssertTrue(text.contains("1 copied to the drive but the iPhone copy could not be removed"))
         XCTAssertTrue(text.contains("b.jpg: kept"))
         XCTAssertTrue(text.contains("Skipped 2 selected file(s) that were not Local"))
