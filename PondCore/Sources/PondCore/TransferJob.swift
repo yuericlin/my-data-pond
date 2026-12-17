@@ -12,20 +12,20 @@ public enum PondTransferAction: String, Codable, Equatable, Sendable {
     case moveToDrive
     case bringBack
 
-    /// Button / banner name, e.g. "Copy to Drive".
+    /// Button / banner name, e.g. "Archive to Drive".
     public var label: String {
         switch self {
-        case .copyToDrive: return "Copy to Drive"
-        case .moveToDrive: return "Move to Drive"
+        case .copyToDrive: return "Archive to Drive"
+        case .moveToDrive: return "Migrate to Drive"
         case .bringBack: return "Retrieve from Drive"
         }
     }
 
-    /// Past-tense verb for summaries, e.g. "Copied to drive".
+    /// Past-tense verb for summaries, e.g. "Archived to drive".
     public var doneVerb: String {
         switch self {
-        case .copyToDrive: return "Copied to drive"
-        case .moveToDrive: return "Moved to drive"
+        case .copyToDrive: return "Archived to drive"
+        case .moveToDrive: return "Migrated to drive"
         case .bringBack: return "Retrieved"
         }
     }

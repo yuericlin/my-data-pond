@@ -239,11 +239,11 @@ struct ManagedFilesView: View {
             Text(alertMessage)
         }
         .confirmationDialog(
-            "Move to Drive?",
+            "Migrate to Drive?",
             isPresented: moveConfirmationBinding,
             titleVisibility: .visible
         ) {
-            Button("Move \(pendingMoveCount) File(s) to Drive", role: .destructive) {
+            Button("Migrate \(pendingMoveCount) File(s) to Drive", role: .destructive) {
                 if let pendingMoveIDs {
                     let orderIDs = pendingMoveOrderIDs
                     Task {
@@ -714,7 +714,7 @@ struct ManagedFilesView: View {
                 } label: {
                     actionLabel(
                         from: "iphone", to: "externaldrive",
-                        title: "Copy")
+                        title: "Archive")
                         .background(
                             Color.accentColor,
                             in: Capsule())
@@ -723,7 +723,7 @@ struct ManagedFilesView: View {
                 .buttonStyle(.plain)
                 .disabled(copyCount == 0 || store.isBusy || !store.isDriveManaged)
                 .opacity(copyCount == 0 || store.isBusy || !store.isDriveManaged ? 0.4 : 1)
-                .accessibilityLabel("Copy to Drive \(copyCount)")
+                .accessibilityLabel("Archive to Drive \(copyCount)")
 
                 Button(role: .destructive) {
                     pendingMoveIDs = selectedIDs
@@ -731,12 +731,12 @@ struct ManagedFilesView: View {
                 } label: {
                     actionLabel(
                         from: "iphone", to: "externaldrive",
-                        title: "Move")
+                        title: "Migrate")
                 }
                 .buttonStyle(.plain)
                 .disabled(moveCount == 0 || store.isBusy || !store.isDriveManaged)
                 .opacity(moveCount == 0 || store.isBusy || !store.isDriveManaged ? 0.4 : 1)
-                .accessibilityLabel("Move to Drive \(moveCount)")
+                .accessibilityLabel("Migrate to Drive \(moveCount)")
             }
             .padding(4)
             .background(Color.secondary.opacity(0.15), in: Capsule())
@@ -1063,7 +1063,7 @@ struct ManagedFilesView: View {
                         selectedIDs: [entry.id], orderedIDs: orderIDs)
                 }
             } label: {
-                Label("Copy to Drive", systemImage: "arrow.up.doc")
+                Label("Archive to Drive", systemImage: "arrow.up.doc")
             }
             .disabled(!store.isDriveManaged || store.isBusy)
         }
@@ -1072,7 +1072,7 @@ struct ManagedFilesView: View {
                 pendingMoveIDs = [entry.id]
                 pendingMoveOrderIDs = listOrderIDs
             } label: {
-                Label("Move to Drive", systemImage: "arrow.up.doc.fill")
+                Label("Migrate to Drive", systemImage: "arrow.up.doc.fill")
             }
             .disabled(!store.isDriveManaged || store.isBusy)
         }
