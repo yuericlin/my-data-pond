@@ -1897,108 +1897,28 @@ private struct TransferOutcome: Sendable {
 }
 
 extension ManagedIndexStore {
-    /// Move loose files in MyDataPond/ into YYYY-MM-DD/
-    /// folders by modified date. Subfolders untouched.
-    fileprivate nonisolated static func migrateToDateFolders(
+    /// Remove empty YYYY-MM-DD subfolders only. Files other
+    /// people placed in the MyDataPond/ root are theirs: refresh
+    /// never moves or deletes root files. App-managed copies
+    /// are always created inside a date subfolder.
+    fileprivate nonisolated static func removeEmptyDateFolders(
         managedFolder: URL
     ) {
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(
+        guard let folders = try? fm.contentsOfDirectory(
             at: managedFolder,
-            includingPropertiesForKeys: [
-                .isDirectoryKey, .contentModificationDateKey])
+            includingPropertiesForKeys: [.isDirectoryKey])
         else { return }
-        for item in items {
-            let values = try? item.resourceValues(forKeys: [
-                .isDirectoryKey, .contentModificationDateKey])
-            guard values?.isDirectory != true,
-                  !item.lastPathComponent.hasPrefix(".")
+        for folder in folders {
+            let isDir = (try? folder.resourceValues(
+                forKeys: [.isDirectoryKey]))?.isDirectory == true
+            guard isDir,
+                  PondDateFolder.isDateFolderName(
+                    folder.lastPathComponent),
+                  (try? fm.contentsOfDirectory(
+                    atPath: folder.path))?.isEmpty == true
             else { continue }
-            let date = values?.contentModificationDate ?? Date()
-            let folder = managedFolder.appendingPathComponent(
-                PondDateFolder.name(for: date), isDirectory: true)
-            try? fm.createDirectory(
-                at: folder, withIntermediateDirectories: true)
-            var destination = folder.appendingPathComponent(
-                item.lastPathComponent)
-            if fm.fileExists(atPath: destination.path) {
-                // Same name+size already archived: loose copy
-                // is a duplicate, delete instead of renaming.
-                let looseSize = (try? item.resourceValues(
-                    forKeys: [.fileSizeKey]))?.fileSize
-                let destSize = (try? destination.resourceValues(
-                    forKeys: [.fileSizeKey]))?.fileSize
-                if let looseSize, looseSize == destSize {
-                    try? fm.removeItem(at: item)
-                    continue
-                }
-                let base = (item.lastPathComponent as NSString)
-                    .deletingPathExtension
-                let ext = (item.lastPathComponent as NSString)
-                    .pathExtension
-                var counter = 2
-                repeat {
-                    let name = ext.isEmpty
-                        ? "\(base) \(counter)"
-                        : "\(base) \(counter).\(ext)"
-                    destination = folder.appendingPathComponent(name)
-                    counter += 1
-                } while fm.fileExists(atPath: destination.path)
-            }
-            try? fm.moveItem(at: item, to: destination)
-        }
-        // Delete unique-named extras ("name 2.ext") left by
-        // migration collisions, in the managed folder and its
-        // date subfolders. Same name+size original beside it
-        // in the same folder is the keeper.
-        var physical: [(path: String, size: Int64)] = []
-        var foldersToCheck = [managedFolder]
-        if let subs = try? fm.contentsOfDirectory(
-            at: managedFolder,
-            includingPropertiesForKeys: [.isDirectoryKey]) {
-            foldersToCheck += subs.filter {
-                (try? $0.resourceValues(
-                    forKeys: [.isDirectoryKey]))?.isDirectory == true
-            }
-        }
-        for folder in foldersToCheck {
-            let prefix = folder == managedFolder
-                ? "" : folder.lastPathComponent + "/"
-            guard let files = try? fm.contentsOfDirectory(
-                at: folder,
-                includingPropertiesForKeys: [
-                    .isDirectoryKey, .fileSizeKey])
-            else { continue }
-            for file in files {
-                let values = try? file.resourceValues(
-                    forKeys: [.isDirectoryKey, .fileSizeKey])
-                guard values?.isDirectory != true,
-                      let size = values?.fileSize else { continue }
-                physical.append((
-                    path: prefix + file.lastPathComponent,
-                    size: Int64(size)))
-            }
-        }
-        for extra in PondManagedIndex.uniqueNamedExtraPaths(
-            files: physical) {
-            try? fm.removeItem(
-                at: managedFolder.appendingPathComponent(extra))
-        }
-        // Remove empty date folders left behind.
-        if let folders = try? fm.contentsOfDirectory(
-            at: managedFolder,
-            includingPropertiesForKeys: [.isDirectoryKey]) {
-            for folder in folders {
-                let isDir = (try? folder.resourceValues(
-                    forKeys: [.isDirectoryKey]))?.isDirectory == true
-                guard isDir,
-                      PondDateFolder.isDateFolderName(
-                        folder.lastPathComponent),
-                      (try? fm.contentsOfDirectory(
-                        atPath: folder.path))?.isEmpty == true
-                else { continue }
-                try? fm.removeItem(at: folder)
-            }
+            try? fm.removeItem(at: folder)
         }
     }
 
@@ -2014,11 +1934,9 @@ extension ManagedIndexStore {
             : input.preservedRemoteEntries
         let merged = PondManagedIndex.merge(local: localEntries, remote: driveEntries)
 
-        // Loose files in the device MyDataPond/ root (e.g.
-        // retrieved before dated folders) move into
-        // YYYY-MM-DD/ by modified date, mirroring the drive;
-        // the scan below then indexes the new locations.
-        migrateToDateFolders(managedFolder: input.localRoot)
+        // Root files are left exactly where they are; only
+        // empty date subfolders are cleaned up.
+        removeEmptyDateFolders(managedFolder: input.localRoot)
         var scannedLocal = scanFolder(
             root: input.localRoot, side: .local,
             kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
@@ -2039,7 +1957,7 @@ extension ManagedIndexStore {
         var scannedRemote: [PondScannedFile] = []
         if let driveRoot = effectiveDriveRoot {
             let managedFolder = driveRoot.appendingPathComponent("MyDataPond", isDirectory: true)
-            migrateToDateFolders(managedFolder: managedFolder)
+            removeEmptyDateFolders(managedFolder: managedFolder)
             scannedRemote += scanFolder(
                 root: managedFolder, side: .remote,
                 kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",

@@ -218,23 +218,6 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertTrue(noOrphans.isEmpty)
     }
 
-    // Migration-collision extras: "name 2.ext" beside a
-    // same-size original in the same date folder is deleted;
-    // no original, different size, or different folder keeps it.
-    func testUniqueNamedExtraPaths() {
-        let extras = PondManagedIndex.uniqueNamedExtraPaths(files: [
-            (path: "2026-12-16/IMG_4402.MOV", size: 3100),
-            (path: "2026-12-16/IMG_4402 2.MOV", size: 3100),
-            (path: "2026-12-16/IMG_4402 3.MOV", size: 999),
-            (path: "2026-12-15/IMG_4402 2.MOV", size: 3100),
-            (path: "cat.jpg", size: 100),
-            (path: "cat 2.jpg", size: 100),
-            (path: "dog 2.jpg", size: 50),
-        ])
-        XCTAssertEqual(Set(extras),
-                       ["2026-12-16/IMG_4402 2.MOV", "cat 2.jpg"])
-    }
-
     // REQ-MI-1: split indexes — local index stores only local
     // info, drive index only drive info; Synced is derived by
     // merging (same identity in both).
