@@ -218,23 +218,6 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertTrue(noOrphans.isEmpty)
     }
 
-    // Migration-collision extras: "name 2.ext" beside a
-    // same-size original in the same date folder is deleted;
-    // no original, different size, or different folder keeps it.
-    func testUniqueNamedExtraPaths() {
-        let extras = PondManagedIndex.uniqueNamedExtraPaths(files: [
-            (path: "2026-12-16/IMG_4402.MOV", size: 3100),
-            (path: "2026-12-16/IMG_4402 2.MOV", size: 3100),
-            (path: "2026-12-16/IMG_4402 3.MOV", size: 999),
-            (path: "2026-12-15/IMG_4402 2.MOV", size: 3100),
-            (path: "cat.jpg", size: 100),
-            (path: "cat 2.jpg", size: 100),
-            (path: "dog 2.jpg", size: 50),
-        ])
-        XCTAssertEqual(Set(extras),
-                       ["2026-12-16/IMG_4402 2.MOV", "cat 2.jpg"])
-    }
-
     // REQ-MI-1: split indexes — local index stores only local
     // info, drive index only drive info; Synced is derived by
     // merging (same identity in both).
@@ -851,6 +834,24 @@ extension ManagedIndexTests {
         XCTAssertEqual(
             PondMode.retrieve.defaultState(roots: roots).locations,
             ["Drive kingston", "Drive MyDataPond"])
+        // One canvas, one word per mode; Settings is a mode
+        // with no filter/sort state.
+        XCTAssertEqual(
+            PondMode.allCases.map(\.label),
+            ["Archive", "Duplicates", "Retrieve", "Settings"])
+        XCTAssertEqual(
+            PondMode.allCases.map(\.rawValue),
+            ["archive", "duplicates", "retrieve", "settings"])
+        XCTAssertTrue(PondMode.archive.showsFiles)
+        XCTAssertFalse(PondMode.settings.showsFiles)
+        XCTAssertTrue(
+            PondMode.settings.defaultState(roots: roots)
+                .filter.isEmpty)
+        XCTAssertEqual(
+            try JSONDecoder().decode(
+                PondMode.self,
+                from: JSONEncoder().encode(PondMode.settings)),
+            .settings)
         // Legacy stored hidden prefixes expand to visible roots;
         // user selections beside them are kept.
         let legacy = PondModeState(
@@ -920,5 +921,25 @@ extension ManagedIndexTests {
             kind: .managedFolder, rootName: "MyDataPond",
             relativePath: "校園團契邀請夏季2026.pdf")
         XCTAssertEqual(loc.slotKey, scanned.slotKey)
+    }
+}
+
+extension ManagedIndexTests {
+    func testPondDateFolderDestination() {
+        // 2026-12-17 13:06 CST = 19:06 UTC.
+        let date = Date(timeIntervalSince1970: 1_797_534_360)
+        let chicago = TimeZone(identifier: "America/Chicago")!
+        XCTAssertEqual(
+            PondDateFolder.name(for: date, timeZone: chicago),
+            "2026-12-17")
+        // Retrieve and Archive share the dated layout.
+        XCTAssertEqual(
+            PondDateFolder.relativePath(
+                fileName: "song.mp3", date: date,
+                timeZone: chicago),
+            "2026-12-17/song.mp3")
+        XCTAssertTrue(PondDateFolder.isDateFolderName("2026-12-17"))
+        XCTAssertFalse(PondDateFolder.isDateFolderName("MyDataPond"))
+        XCTAssertFalse(PondDateFolder.isDateFolderName("2026-12-7"))
     }
 }

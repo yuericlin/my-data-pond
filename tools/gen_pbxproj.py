@@ -9,8 +9,8 @@ import os
 import re
 import uuid
 
-MARKETING_VERSION = "1.0.6"
-CURRENT_PROJECT_VERSION = "6"
+MARKETING_VERSION = "1.0.7"
+CURRENT_PROJECT_VERSION = "7"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "MyDataPond.xcodeproj", "project.pbxproj")
@@ -42,6 +42,7 @@ sources = [
     "MyDataPond/Views/FolderBrowserView.swift",
     "MyDataPond/Views/MovePickerView.swift",
     "MyDataPond/Views/Pickers.swift",
+    "MyDataPond/Views/OnboardingView.swift",
 ]
 resources = [
     "MyDataPond/Assets.xcassets",

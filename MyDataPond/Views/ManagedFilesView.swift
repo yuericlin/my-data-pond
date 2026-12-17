@@ -48,6 +48,9 @@ struct ManagedFilesView: View {
     /// Drive connect flow, moved from the old Home view
     /// (REQ-UI-1): folder picker sheet + connect error alert.
     @State private var connectErrorMessage: String?
+    @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
+    @State private var showWelcome = false
+    @State private var showModePopover = false
     @ScaledMetric(relativeTo: .footnote) private var countDotSize: CGFloat = 8
 
     private enum ActiveSheet: Identifiable {
@@ -105,9 +108,72 @@ struct ManagedFilesView: View {
 
     // Body split into typed layers: one giant modifier chain
     // timed out the type-checker in CI (line 159).
-    var body: some View { dialogContent }
+    var body: some View { welcomeContent }
 
+    /// First-run welcome, shown once and skippable; reopenable
+    /// from Settings > About.
+    private var welcomeContent: some View {
+        dialogContent
+        .sheet(isPresented: $showWelcome) {
+            OnboardingView {
+                hasSeenWelcome = true
+                showWelcome = false
+            }
+        }
+        .task {
+            if !hasSeenWelcome { showWelcome = true }
+        }
+    }
+
+    /// One canvas: contents change per mode, title is the
+    /// mode word, mode pill sits top-left.
     private var coreContent: some View {
+        modeContent
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                modeMenu
+            }
+            if mode.showsFiles {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await store.refresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(store.isBusy)
+                    .accessibilityLabel("Refresh")
+                }
+            }
+        }
+        .overlay {
+            if store.isBusy && store.activeTransfer == nil {
+                VStack(spacing: 8) {
+                    ProgressView()
+                    Text(store.activityMessage ?? "Working…")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var modeContent: some View {
+        if mode == .settings {
+            VStack(spacing: 0) {
+                transferCard
+                ManagedSettingsView()
+            }
+        } else {
+            fileContent
+        }
+    }
+
+    private var fileContent: some View {
         VStack(spacing: 0) {
             capacityLine
             driveBanner
@@ -125,39 +191,6 @@ struct ManagedFilesView: View {
                 duplicatesList
             } else {
                 list
-            }
-        }
-        .navigationTitle("Managed Files")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                NavigationLink {
-                    ManagedSettingsView()
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("Managed folders and files settings")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await store.refresh() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(store.isBusy)
-                .accessibilityLabel("Refresh")
-            }
-        }
-        .overlay {
-            if store.isBusy && store.activeTransfer == nil {
-                VStack(spacing: 8) {
-                    ProgressView()
-                    Text(store.activityMessage ?? "Working…")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .padding()
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
     }
@@ -262,7 +295,7 @@ struct ManagedFilesView: View {
                 pendingMoveOrderIDs = []
             }
         } message: {
-            Text("\(pendingMoveCount) file(s) will be removed from this \(PondDevice.name). They will remain on the drive, and you can bring them back later.")
+            Text("\(pendingMoveCount) file(s) will be removed from this \(PondDevice.name). They stay on the drive and can be retrieved later.")
         }
         .confirmationDialog(
             "Delete?",
@@ -298,7 +331,7 @@ struct ManagedFilesView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("Search managed files", text: $searchText)
+            TextField("Search files", text: $searchText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             if !searchText.isEmpty {
@@ -322,32 +355,76 @@ struct ManagedFilesView: View {
     /// that column's filter sheet. Changing sort or filter resets
     /// to the top 100. A funnel + count marks an active filter.
 
+    /// Top-left mode pill: one icon, one word per mode.
+    /// Custom popover (not Menu) so Duplicates can show the
+    /// copy icon with a find-glass overlay and the selected
+    /// mode a checkmark.
     private var modeMenu: some View {
-        Menu {
-            ForEach(PondMode.allCases, id: \.self) { candidate in
-                Button {
-                    switchMode(to: candidate)
-                } label: {
-                    if candidate == mode {
-                        Label(candidate.label, systemImage: "checkmark")
-                    } else {
-                        Text(candidate.label)
-                    }
-                }
-            }
+        Button {
+            showModePopover = true
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
+                modeIcon(mode)
                 Text(mode.label)
                 Image(systemName: "chevron.up.chevron.down")
                     .imageScale(.small)
             }
             .font(.subheadline)
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .background(Color.accentColor, in: Capsule())
             .foregroundStyle(Color.white)
         }
         .accessibilityLabel("Mode: \(mode.label)")
+        .popover(isPresented: $showModePopover) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(PondMode.allCases, id: \.self) { candidate in
+                    Button {
+                        showModePopover = false
+                        switchMode(to: candidate)
+                    } label: {
+                        HStack(spacing: 10) {
+                            modeIcon(candidate)
+                                .frame(minWidth: 28)
+                            Text(candidate.label)
+                            Spacer()
+                            if candidate == mode {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                        .font(.body)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(8)
+            .frame(minWidth: 220)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    @ViewBuilder
+    private func modeIcon(_ candidate: PondMode) -> some View {
+        switch candidate {
+        case .archive:
+            Image(systemName: "archivebox")
+        case .duplicates:
+            // Copy icon with find glass, as before.
+            ZStack(alignment: .bottomTrailing) {
+                Image(systemName: "doc.on.doc")
+                Image(systemName: "magnifyingglass")
+                    .font(.caption2)
+                    .offset(x: 6, y: 6)
+            }
+            .padding(.trailing, 4)
+        case .retrieve:
+            Image(systemName: "arrow.down.doc")
+        case .settings:
+            Image(systemName: "gearshape")
+        }
     }
 
     /// Visible Location-tree root paths, for mode defaults.
@@ -365,9 +442,17 @@ struct ManagedFilesView: View {
     }
 
     private func switchMode(to newMode: PondMode) {
-        if modeStateChosen { saveModeState() }
+        guard newMode != mode else { return }
+        if mode.showsFiles, modeStateChosen { saveModeState() }
         mode = newMode
         UserDefaults.standard.set(newMode.rawValue, forKey: "pond.mode")
+        duplicatesMode = newMode == .duplicates
+        limit = PondManagedIndex.pageSize
+        // Settings carries no filter/sort state.
+        guard newMode.showsFiles else {
+            modeStateChosen = false
+            return
+        }
         let roots = locationRoots
         if let saved = loadModeState(newMode) {
             modeStateChosen = true
@@ -376,15 +461,13 @@ struct ManagedFilesView: View {
             modeStateChosen = false
             applyModeState(newMode.defaultState(roots: roots))
         }
-        duplicatesMode = newMode == .duplicates
-        limit = PondManagedIndex.pageSize
         if duplicatesMode {
             Task { await store.findDuplicates() }
         }
     }
 
     private func userChangedModeState() {
-        guard !applyingModeState else { return }
+        guard mode.showsFiles, !applyingModeState else { return }
         modeStateChosen = true
         saveModeState()
     }
@@ -393,7 +476,7 @@ struct ManagedFilesView: View {
     /// the visible roots (entries/drive may arrive after the
     /// mode was applied). Once chosen, never re-applied.
     private func reapplyDefaultIfUnchosen() {
-        guard !modeStateChosen,
+        guard mode.showsFiles, !modeStateChosen,
               loadModeState(mode) == nil else { return }
         let state = mode.defaultState(roots: locationRoots)
         if state.filter.locations != columnFilter.locations {
@@ -402,6 +485,7 @@ struct ManagedFilesView: View {
     }
 
     private func saveModeState() {
+        guard mode.showsFiles else { return }
         let state = PondModeState(
             sortField: sortField, ascending: sortAscending,
             filter: columnFilter)
@@ -423,6 +507,12 @@ struct ManagedFilesView: View {
         let saved = UserDefaults.standard.string(forKey: "pond.mode")
             .flatMap(PondMode.init(rawValue:)) ?? .archive
         mode = saved
+        duplicatesMode = saved == .duplicates
+        // Settings carries no filter/sort state.
+        guard saved.showsFiles else {
+            modeStateChosen = false
+            return
+        }
         let roots = locationRoots
         if let state = loadModeState(saved) {
             modeStateChosen = true
@@ -431,7 +521,6 @@ struct ManagedFilesView: View {
             modeStateChosen = false
             applyModeState(saved.defaultState(roots: roots))
         }
-        duplicatesMode = saved == .duplicates
         if duplicatesMode {
             Task { await store.findDuplicates() }
         }
@@ -440,7 +529,6 @@ struct ManagedFilesView: View {
     private var sortBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                modeMenu
                 HStack(spacing: 0) {
                     ForEach(PondManagedSortField.allCases, id: \.self) { field in
                         sortButton(field)
@@ -936,10 +1024,21 @@ struct ManagedFilesView: View {
             photosBanner
 
             if page.total == 0 && !store.isBusy {
-                Text(searchText.isEmpty && columnFilter.isEmpty
-                    ? "No managed files yet. Photos and the MyDataPond folders are managed automatically; add more folders or files in settings (gear)."
-                    : "No managed files match the current search and filters.")
-                    .foregroundStyle(.secondary)
+                if searchText.isEmpty && columnFilter.isEmpty {
+                    PondEmptyStateView(
+                        icon: "tray",
+                        title: "No files yet",
+                        detail: "Photos and the MyDataPond folder appear here automatically. Add more in Settings (gear).")
+                } else {
+                    PondEmptyStateView(
+                        icon: "magnifyingglass",
+                        title: "No matches",
+                        detail: "Nothing matches the current search and filters.",
+                        actionTitle: "Clear Search & Filters") {
+                        searchText = ""
+                        columnFilter = PondManagedFilter()
+                    }
+                }
             }
 
             ForEach(page.visible) { entry in
@@ -972,8 +1071,10 @@ struct ManagedFilesView: View {
     private var duplicatesList: some View {
         List {
             if store.duplicateGroups.isEmpty && !store.isBusy {
-                Text("No duplicates found.")
-                    .foregroundStyle(.secondary)
+                PondEmptyStateView(
+                    icon: "checkmark.circle",
+                    title: "No duplicates",
+                    detail: "Every file here is a single copy.")
             }
             ForEach(
                 Array(store.duplicateGroups.enumerated()),
@@ -1035,7 +1136,7 @@ struct ManagedFilesView: View {
         switch driveStore.state {
         case .noDrive:
             VStack(alignment: .leading, spacing: 6) {
-                Label("No drive connected — showing local files and last known drive state. Plug in a USB-C thumb drive, then connect it and select the drive itself (its root folder); MyDataPond remembers it.",
+                Label("No drive connected. Plug in a USB-C thumb drive, tap Connect Drive, and select the drive itself. The app remembers it.",
                       systemImage: "externaldrive.badge.xmark")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -1051,7 +1152,7 @@ struct ManagedFilesView: View {
                     .buttonStyle(.borderedProminent)
             }
         case .connected(let info) where !info.isManaged:
-            Label("This drive is not managed yet. Use Manage Drive in settings (gear, top left) to copy or move files to it.",
+            Label("This drive is not managed yet. Use Manage Drive in Settings (gear, top left) to archive files to it.",
                   systemImage: "externaldrive")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -1084,7 +1185,7 @@ struct ManagedFilesView: View {
             switch store.photosAuthorization {
             case .notDetermined:
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("MyDataPond does not have Photos access yet. Allow access to show your photos and videos here.",
+                    Label("Allow Photos access to show and archive your photos and videos here. Nothing leaves this \(PondDevice.name) except copies you archive to your drive.",
                           systemImage: "photo.on.rectangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -1095,7 +1196,7 @@ struct ManagedFilesView: View {
                 }
             case .denied, .restricted:
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Photos access is denied, so photos cannot be shown here. Allow it in Settings, or turn Photos off in Managed Files settings.",
+                    Label("Photos access is denied, so photos cannot be shown here. Allow it in Settings, or turn Photos off in Settings.",
                           systemImage: "photo.on.rectangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -1275,7 +1376,7 @@ struct ManagedFilesView: View {
         switch activeAlert {
         case .managePrompt: return "Manage this drive with My Data Pond?"
         case .connectError: return "Could not connect"
-        case .summary: return "Managed Files"
+        case .summary: return mode.label
         case .error: return "Could not finish"
         case nil: return ""
         }

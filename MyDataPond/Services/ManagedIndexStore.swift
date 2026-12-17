@@ -442,7 +442,7 @@ final class ManagedIndexStore: ObservableObject {
                     }
                 }
             }.value
-            activityMessage = "Checking iCloud…"
+            activityMessage = "Checking iCloud… 0 of \(metadata.count)"
             let needsDownload = await PhotosService
                 .probeNeedsDownload(
                     localIdentifiers: metadata.map(\.localIdentifier)
@@ -486,7 +486,7 @@ final class ManagedIndexStore: ObservableObject {
         if result.driveUnreachable {
             driveStore.markUnavailable()
         }
-        activityMessage = "Updating index…"
+        activityMessage = "Updating file list…"
         entries = result.entries
         activityMessage = nil
         if let error = result.errorMessage {
@@ -560,7 +560,7 @@ final class ManagedIndexStore: ObservableObject {
     }
 
     /// Bring Back from Drive: only Remote selections; copies land
-    /// in the iPhone `MyDataPond/` folder, the drive copy stays,
+    /// in the iPhone `MyDataPond/YYYY-MM-DD/` folder, the drive copy stays,
     /// and the file becomes Synced.
     func bringBack(selectedIDs: Set<String>, orderedIDs: [String] = []) async {
         await transfer(
@@ -577,7 +577,7 @@ final class ManagedIndexStore: ObservableObject {
         // REQ-MI-13: one job at a time. A paused/unfinished job
         // must be resumed or discarded before starting another.
         if let pendingJob {
-            errorMessage = "A \(pendingJob.action.label) job is paused with \(pendingJob.remainingFiles) file(s) remaining. Resume or discard it first (banner at the top of Managed Files)."
+            errorMessage = "A \(pendingJob.action.label) job is paused with \(pendingJob.remainingFiles) file(s) remaining. Resume or discard it first (banner at the top)."
             return
         }
         let eligible: [PondManagedEntry]
@@ -596,20 +596,20 @@ final class ManagedIndexStore: ObservableObject {
         guard !eligible.isEmpty else {
             switch action {
             case .copyToDrive:
-                summaryMessage = "Nothing to copy: only Local files can be copied to the drive."
+                summaryMessage = "Nothing to archive: only Local Offline or Local iCloud files can be archived."
             case .moveToDrive:
-                summaryMessage = "Nothing to move: only Local or Archived files can be moved to the drive."
+                summaryMessage = "Nothing to migrate: only files on this device can be migrated."
             case .bringBack:
                 summaryMessage = "Nothing to retrieve: only Drive Only files can be retrieved."
             }
             return
         }
         if action != .bringBack && !isDriveManaged {
-            errorMessage = "Connect a managed drive first."
+            errorMessage = "Connect and manage a drive first."
             return
         }
         if action == .bringBack && !isDriveConnected {
-            errorMessage = "Connect the drive to bring files back from it."
+            errorMessage = "Connect the drive to retrieve files from it."
             return
         }
         guard let info = connectedInfo else { return }
@@ -1026,23 +1026,22 @@ final class ManagedIndexStore: ObservableObject {
         }
     }
 
-    /// Where new copies land for an action: the drive's
-    /// `MyDataPond/` for Copy/Move, the iPhone's for Bring Back.
+    /// Where new copies land for an action: the dated
+    /// subfolder `MyDataPond/YYYY-MM-DD/` (by transfer date)
+    /// on the drive for Archive/Migrate, on this device for
+    /// Retrieve — same layout both sides.
     private func destinationFolder(
         for action: PondTransferAction
     ) -> URL? {
+        let dateFolder = PondDateFolder.name(for: Date())
         switch action {
         case .copyToDrive, .moveToDrive:
-            // Archive by date: MyDataPond/YYYY-MM-DD/
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd"
-            formatter.locale = Locale(identifier: "en_US_POSIX")
             return connectedInfo?.root
                 .appendingPathComponent("MyDataPond", isDirectory: true)
-                .appendingPathComponent(
-                    formatter.string(from: Date()), isDirectory: true)
+                .appendingPathComponent(dateFolder, isDirectory: true)
         case .bringBack:
             return driveStore.localRoot
+                .appendingPathComponent(dateFolder, isDirectory: true)
         }
     }
 
@@ -1218,7 +1217,7 @@ final class ManagedIndexStore: ObservableObject {
         guard let driveRoot = connectedInfo?.root,
               let destinationFolder = destination?.folder
         else {
-            return (.failure("Connect a managed drive first."), timings)
+            return (.failure("Connect and manage a drive first."), timings)
         }
         guard let assetID = entry.local?.sourceID else {
             return (.failure("That item is no longer in Photos."), timings)
@@ -1514,7 +1513,7 @@ final class ManagedIndexStore: ObservableObject {
             }
             let firstComponent = relative.split(separator: "/").first.map(String.init) ?? ""
             if PondManagedDrive.isManagedFolderName(firstComponent) {
-                throw PondError.message("The .my-data-pond folder holds the index and cannot be managed as files.")
+                throw PondError.message("That folder is used by My Data Pond itself and cannot be added.")
             }
             if firstComponent.caseInsensitiveCompare("MyDataPond") == .orderedSame {
                 throw PondError.message("The drive's MyDataPond folder is always managed.")
@@ -1898,112 +1897,28 @@ private struct TransferOutcome: Sendable {
 }
 
 extension ManagedIndexStore {
-    /// Move loose files in MyDataPond/ into YYYY-MM-DD/
-    /// folders by modified date. Subfolders untouched.
-    fileprivate nonisolated static func migrateToDateFolders(
+    /// Remove empty YYYY-MM-DD subfolders only. Files other
+    /// people placed in the MyDataPond/ root are theirs: refresh
+    /// never moves or deletes root files. App-managed copies
+    /// are always created inside a date subfolder.
+    fileprivate nonisolated static func removeEmptyDateFolders(
         managedFolder: URL
     ) {
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(
+        guard let folders = try? fm.contentsOfDirectory(
             at: managedFolder,
-            includingPropertiesForKeys: [
-                .isDirectoryKey, .contentModificationDateKey])
+            includingPropertiesForKeys: [.isDirectoryKey])
         else { return }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        for item in items {
-            let values = try? item.resourceValues(forKeys: [
-                .isDirectoryKey, .contentModificationDateKey])
-            guard values?.isDirectory != true,
-                  !item.lastPathComponent.hasPrefix(".")
+        for folder in folders {
+            let isDir = (try? folder.resourceValues(
+                forKeys: [.isDirectoryKey]))?.isDirectory == true
+            guard isDir,
+                  PondDateFolder.isDateFolderName(
+                    folder.lastPathComponent),
+                  (try? fm.contentsOfDirectory(
+                    atPath: folder.path))?.isEmpty == true
             else { continue }
-            let date = values?.contentModificationDate ?? Date()
-            let folder = managedFolder.appendingPathComponent(
-                formatter.string(from: date), isDirectory: true)
-            try? fm.createDirectory(
-                at: folder, withIntermediateDirectories: true)
-            var destination = folder.appendingPathComponent(
-                item.lastPathComponent)
-            if fm.fileExists(atPath: destination.path) {
-                // Same name+size already archived: loose copy
-                // is a duplicate, delete instead of renaming.
-                let looseSize = (try? item.resourceValues(
-                    forKeys: [.fileSizeKey]))?.fileSize
-                let destSize = (try? destination.resourceValues(
-                    forKeys: [.fileSizeKey]))?.fileSize
-                if let looseSize, looseSize == destSize {
-                    try? fm.removeItem(at: item)
-                    continue
-                }
-                let base = (item.lastPathComponent as NSString)
-                    .deletingPathExtension
-                let ext = (item.lastPathComponent as NSString)
-                    .pathExtension
-                var counter = 2
-                repeat {
-                    let name = ext.isEmpty
-                        ? "\(base) \(counter)"
-                        : "\(base) \(counter).\(ext)"
-                    destination = folder.appendingPathComponent(name)
-                    counter += 1
-                } while fm.fileExists(atPath: destination.path)
-            }
-            try? fm.moveItem(at: item, to: destination)
-        }
-        // Delete unique-named extras ("name 2.ext") left by
-        // migration collisions, in the managed folder and its
-        // date subfolders. Same name+size original beside it
-        // in the same folder is the keeper.
-        var physical: [(path: String, size: Int64)] = []
-        var foldersToCheck = [managedFolder]
-        if let subs = try? fm.contentsOfDirectory(
-            at: managedFolder,
-            includingPropertiesForKeys: [.isDirectoryKey]) {
-            foldersToCheck += subs.filter {
-                (try? $0.resourceValues(
-                    forKeys: [.isDirectoryKey]))?.isDirectory == true
-            }
-        }
-        for folder in foldersToCheck {
-            let prefix = folder == managedFolder
-                ? "" : folder.lastPathComponent + "/"
-            guard let files = try? fm.contentsOfDirectory(
-                at: folder,
-                includingPropertiesForKeys: [
-                    .isDirectoryKey, .fileSizeKey])
-            else { continue }
-            for file in files {
-                let values = try? file.resourceValues(
-                    forKeys: [.isDirectoryKey, .fileSizeKey])
-                guard values?.isDirectory != true,
-                      let size = values?.fileSize else { continue }
-                physical.append((
-                    path: prefix + file.lastPathComponent,
-                    size: Int64(size)))
-            }
-        }
-        for extra in PondManagedIndex.uniqueNamedExtraPaths(
-            files: physical) {
-            try? fm.removeItem(
-                at: managedFolder.appendingPathComponent(extra))
-        }
-        // Remove empty date folders left behind.
-        if let folders = try? fm.contentsOfDirectory(
-            at: managedFolder,
-            includingPropertiesForKeys: [.isDirectoryKey]) {
-            for folder in folders {
-                let isDir = (try? folder.resourceValues(
-                    forKeys: [.isDirectoryKey]))?.isDirectory == true
-                guard isDir,
-                      folder.lastPathComponent.range(
-                        of: "^\\d{4}-\\d{2}-\\d{2}$",
-                        options: .regularExpression) != nil,
-                      (try? fm.contentsOfDirectory(
-                        atPath: folder.path))?.isEmpty == true
-                else { continue }
-                try? fm.removeItem(at: folder)
-            }
+            try? fm.removeItem(at: folder)
         }
     }
 
@@ -2019,6 +1934,9 @@ extension ManagedIndexStore {
             : input.preservedRemoteEntries
         let merged = PondManagedIndex.merge(local: localEntries, remote: driveEntries)
 
+        // Root files are left exactly where they are; only
+        // empty date subfolders are cleaned up.
+        removeEmptyDateFolders(managedFolder: input.localRoot)
         var scannedLocal = scanFolder(
             root: input.localRoot, side: .local,
             kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
@@ -2039,7 +1957,7 @@ extension ManagedIndexStore {
         var scannedRemote: [PondScannedFile] = []
         if let driveRoot = effectiveDriveRoot {
             let managedFolder = driveRoot.appendingPathComponent("MyDataPond", isDirectory: true)
-            migrateToDateFolders(managedFolder: managedFolder)
+            removeEmptyDateFolders(managedFolder: managedFolder)
             scannedRemote += scanFolder(
                 root: managedFolder, side: .remote,
                 kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
@@ -2070,7 +1988,7 @@ extension ManagedIndexStore {
             now: input.now,
             onProgress: input.onProgress.map { report in
                 { done, total in
-                    report("Updating index… \(done) of \(total)")
+                    report("Updating file list… \(done) of \(total)")
                 }
             })
         // Merge duplicate drive copies and delete the extra
@@ -2100,7 +2018,7 @@ extension ManagedIndexStore {
                     withIntermediateDirectories: true)
                 try data.write(to: input.localIndexURL, options: .atomic)
             } catch {
-                errorMessage = "Could not save the local index: \(error.localizedDescription)"
+                errorMessage = "Could not save the file list on this device: \(error.localizedDescription)"
             }
         }
         var driveUnreachable = input.driveRoot != nil && !driveReachable
@@ -2120,7 +2038,7 @@ extension ManagedIndexStore {
                        !DriveStore.isReachable(root: root) {
                         driveUnreachable = true
                     } else {
-                        errorMessage = "Could not save the drive index: \(error.localizedDescription)"
+                        errorMessage = "Could not save the file list on the drive: \(error.localizedDescription)"
                     }
                 }
             }
@@ -2337,7 +2255,8 @@ extension ManagedIndexStore {
             case .success(let success):
                 if let location = success.location {
                     namesLowercased.insert(
-                        location.relativePath.lowercased())
+                        (location.relativePath as NSString)
+                            .lastPathComponent.lowercased())
                 }
                 outcome.successes.append(success)
             case .failure(let failure):
@@ -2456,9 +2375,8 @@ extension ManagedIndexStore {
             let destination = destinationFolder.appendingPathComponent(unique)
             let location = PondManagedLocation(
                 kind: .managedFolder, rootName: "MyDataPond",
-                relativePath: input.action == .bringBack
-                    ? unique
-                    : "\(destinationFolder.lastPathComponent)/\(unique)")
+                relativePath:
+                    "\(destinationFolder.lastPathComponent)/\(unique)")
 
             // Move hashes the local source once, before copying,
             // so the drive copy can be verified against it.

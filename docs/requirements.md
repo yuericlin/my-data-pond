@@ -200,10 +200,12 @@ authorization answer and the library is read through PhotoKit.
   (Filter/sort/paging unit-tested.)
 - **REQ-MI-4** Copy / Move / Bring Back, two copies max: one file
   has at most one local and one remote copy. **Copy to Drive**
-  (Local only) copies into the drive's `MyDataPond/` folder, the
+  (Local only) copies into a date subfolder of the drive's `MyDataPond/`
+  folder (`MyDataPond/YYYY-MM-DD/`, by transfer date), the
   iPhone original stays, status becomes Synced. **Move to Drive**
   (Local or Synced) ends Remote: a Local file is copied to the
-  drive's `MyDataPond/` folder and its iPhone original is deleted
+  drive's `MyDataPond/YYYY-MM-DD/` date subfolder and its
+  iPhone original is deleted
   only after the drive copy is verified (size + SHA-256);
   a Synced file's iPhone copy is deleted after its drive
   copy is verified. Move always asks for confirmation first,
@@ -212,11 +214,16 @@ authorization answer and the library is read through PhotoKit.
   and the summary says so — nothing is lost. After a Move the
   entry's local location is cleared, so rescans keep it Remote
   (not Missing). **Bring Back from Drive** (Remote only) copies
-  into the iPhone `MyDataPond/` folder, the drive copy stays,
+  into a date subfolder of the iPhone `MyDataPond/` folder
+  (`MyDataPond/YYYY-MM-DD/`, by transfer date), the drive
+  copy stays,
   status becomes Synced. Remote/Missing files cannot copy or
   move; Local/Synced/Missing cannot be brought back. New copies
-  land only in the other side's managed folder
-  (`MyDataPond/<name>`, unique-named on collision); originals are
+  land only in the other side's managed date subfolder
+  (`MyDataPond/YYYY-MM-DD/<name>`, unique-named on collision).
+  Files other people place in a `MyDataPond/` root are left
+  exactly there: refresh never moves or deletes root files
+  (only empty date subfolders are cleaned up). Originals are
   never copied into their own side's managed folder. Both indexes
   are updated after every action. (Eligibility and
   move-then-reconcile unit-tested.)

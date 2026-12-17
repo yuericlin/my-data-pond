@@ -11,6 +11,43 @@ import Foundation
 /// hashing, copying, and persistence. Foundation-only (Linux-safe).
 
 
+/// Dated subfolders inside each side's `MyDataPond/` managed
+/// folder: app-managed copies always land in
+/// `MyDataPond/YYYY-MM-DD/` by the date of the
+/// Archive/Migrate/Retrieve, so no single folder grows
+/// without bound. Files other people place in the
+/// `MyDataPond/` root are never moved or deleted by refresh.
+/// Both sides use the same layout.
+public enum PondDateFolder {
+    /// "2026-12-17" for a date, in the given time zone
+    /// (the device's by default).
+    public static func name(
+        for date: Date, timeZone: TimeZone = .current
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        return formatter.string(from: date)
+    }
+
+    /// Index relative path of a file inside its date folder,
+    /// e.g. "2026-12-17/song.mp3".
+    public static func relativePath(
+        fileName: String, date: Date,
+        timeZone: TimeZone = .current
+    ) -> String {
+        name(for: date, timeZone: timeZone) + "/" + fileName
+    }
+
+    /// True for a "YYYY-MM-DD" folder name.
+    public static func isDateFolderName(_ name: String) -> Bool {
+        name.range(
+            of: "^\\d{4}-\\d{2}-\\d{2}$",
+            options: .regularExpression) != nil
+    }
+}
+
 /// Path normalization. iOS enumerators return `/private/var/...`
 /// while sandbox roots are `/var/...` (same folder via symlink);
 /// a naive prefix strip then stores the absolute path as the
@@ -1094,42 +1131,6 @@ public enum PondManagedIndex {
         return (result, orphans)
     }
 
-    /// Unique-named extra copies left on the drive by the
-    /// date-folder migration collision ("IMG_4402 2.MOV" beside
-    /// "IMG_4402.MOV", same size, same folder). Entry-level
-    /// merging cannot see these: the name differs, and a paired
-    /// Live Photo MOV is not its own entry. Returns the extra
-    /// relative paths for the caller to delete. A "name N.ext"
-    /// file with no same-size original beside it is kept.
-    public static func uniqueNamedExtraPaths(
-        files: [(path: String, size: Int64)]
-    ) -> [String] {
-        var byKey: [String: Int64] = [:]
-        for file in files {
-            byKey[file.path.lowercased()] = file.size
-        }
-        var extras: [String] = []
-        for file in files where file.size > 0 {
-            let dir = (file.path as NSString).deletingLastPathComponent
-            let name = (file.path as NSString).lastPathComponent
-            let ext = (name as NSString).pathExtension
-            let base = (name as NSString).deletingPathExtension
-            guard let space = base.lastIndex(of: " ") else { continue }
-            let suffix = base[base.index(after: space)...]
-            guard let number = Int(suffix), number >= 2,
-                  String(number) == suffix else { continue }
-            let originalBase = String(base[..<space])
-            let originalName = ext.isEmpty
-                ? originalBase : "\(originalBase).\(ext)"
-            let originalPath = dir.isEmpty
-                ? originalName : "\(dir)/\(originalName)"
-            if byKey[originalPath.lowercased()] == file.size {
-                extras.append(file.path)
-            }
-        }
-        return extras
-    }
-
     // MARK: - Filter, sort, paging (REQ-MI-3)
 
     /// Keyword filter over name and location, case/diacritic
@@ -1329,20 +1330,28 @@ public enum PondManagedIndex {
     }
 }
 
-/// Main-view modes: Archive / Find Duplicates / Retrieve.
-/// Each mode remembers its own filter + sort.
+/// Main-view modes, one canvas: Archive / Duplicates /
+/// Retrieve / Settings. File modes remember their own
+/// filter + sort; Settings has none.
 public enum PondMode: String, CaseIterable, Codable, Sendable {
     case archive
     case duplicates
     case retrieve
+    case settings
 
+    /// One word per mode; also the page title.
     public var label: String {
         switch self {
         case .archive: return "Archive"
-        case .duplicates: return "Find Duplicates"
+        case .duplicates: return "Duplicates"
         case .retrieve: return "Retrieve"
+        case .settings: return "Settings"
         }
     }
+
+    /// Settings shows settings content instead of the file
+    /// list, so it carries no filter/sort state.
+    public var showsFiles: Bool { self != .settings }
 
     /// Default state before the user chooses anything in this
     /// mode. Location pre-selections are the actual visible
@@ -1364,6 +1373,9 @@ public enum PondMode: String, CaseIterable, Codable, Sendable {
                 sortField: .time, ascending: false,
                 locations: Set(roots.filter {
                     $0.hasPrefix("Drive ") }))
+        case .settings:
+            return PondModeState(
+                sortField: .name, ascending: true, locations: [])
         }
     }
 }
