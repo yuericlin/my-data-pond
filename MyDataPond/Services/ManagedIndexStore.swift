@@ -420,6 +420,9 @@ final class ManagedIndexStore: ObservableObject {
             return
         }
         isBusy = true
+        // Detached drive flips to unavailable before scanning,
+        // so no empty-drive scan wipes remote state.
+        driveStore.recheck()
         activityMessage = "Scanning Photos…"
         refreshPhotosAuthorization()
         // REQ-MI-10: scan Photos metadata (no thumbnails/data) only
@@ -480,6 +483,9 @@ final class ManagedIndexStore: ObservableObject {
         let result = await Task.detached(priority: .userInitiated) {
             Self.scanAndReconcile(input)
         }.value
+        if result.driveUnreachable {
+            driveStore.markUnavailable()
+        }
         activityMessage = "Updating index…"
         entries = result.entries
         activityMessage = nil
@@ -515,6 +521,8 @@ final class ManagedIndexStore: ObservableObject {
             photosFiles: photosFiles,
             photosManaged: managePhotos,
             photosScanned: photosScanned,
+            preservedRemoteEntries: info == nil
+                ? PondManagedIndex.remoteOnly(entries) : [],
             localIndexURL: Self.localIndexURL,
             driveIndexURL: (info?.isManaged ?? false)
                 ? info?.root
@@ -565,6 +573,7 @@ final class ManagedIndexStore: ObservableObject {
         action: PondTransferAction
     ) async {
         guard !isBusy else { return }
+        driveStore.probeConnected()
         // REQ-MI-13: one job at a time. A paused/unfinished job
         // must be resumed or discarded before starting another.
         if let pendingJob {
@@ -639,6 +648,7 @@ final class ManagedIndexStore: ObservableObject {
 
     func resumePendingJob() async {
         guard !isBusy, let job = pendingJob else { return }
+        driveStore.recheck()
         guard canResumePendingJob else {
             errorMessage = "Connect \(job.driveName) to resume \(job.action.label)."
             return
@@ -876,7 +886,8 @@ final class ManagedIndexStore: ObservableObject {
             // Drive unplugged mid-job: auto-pause instead of
             // failing every remaining file. The banner offers
             // Resume when the same drive reconnects.
-            if connectedInfo?.identityKey != job.driveIdentityKey {
+            if !driveStore.probeConnected()
+                || connectedInfo?.identityKey != job.driveIdentityKey {
                 driveLost = true
                 break
             }
@@ -1166,7 +1177,10 @@ final class ManagedIndexStore: ObservableObject {
             if let data = try? PondManagedIndex.encode(localFile) {
                 try? data.write(to: localURL, options: .atomic)
             }
-            if let driveURL {
+            if let driveURL,
+               DriveStore.isReachable(
+                   root: driveURL.deletingLastPathComponent()
+                       .deletingLastPathComponent()) {
                 let driveFile = PondManagedIndexFile(
                     updatedAt: Date(),
                     entries: PondManagedIndex.remoteOnly(snapshot))
@@ -1823,6 +1837,9 @@ private struct ScanInput: Sendable {
     var photosFiles: [PondScannedFile]
     var photosManaged: Bool
     var photosScanned: Bool
+    /// Last known remote entries, kept while the drive is
+    /// detached so Archived state survives a local refresh.
+    var preservedRemoteEntries: [PondManagedEntry]
     var localIndexURL: URL
     var driveIndexURL: URL?
     var now: Date
@@ -1832,6 +1849,7 @@ private struct ScanInput: Sendable {
 private struct ScanOutcome: Sendable {
     var entries: [PondManagedEntry]
     var errorMessage: String?
+    var driveUnreachable = false
 }
 
 private struct TransferInput: Sendable {
@@ -1990,8 +2008,14 @@ extension ManagedIndexStore {
 
     fileprivate nonisolated static func scanAndReconcile(_ input: ScanInput) -> ScanOutcome {
         // Load both indexes and merge (REQ-MI-6).
+        let driveReachable = input.driveRoot.map {
+            DriveStore.isReachable(root: $0)
+        } ?? false
+        let effectiveDriveRoot = driveReachable ? input.driveRoot : nil
         let localEntries = loadIndex(at: input.localIndexURL)
-        let driveEntries = input.driveIndexURL.map { loadIndex(at: $0) } ?? []
+        let driveEntries = effectiveDriveRoot != nil
+            ? (input.driveIndexURL.map { loadIndex(at: $0) } ?? [])
+            : input.preservedRemoteEntries
         let merged = PondManagedIndex.merge(local: localEntries, remote: driveEntries)
 
         var scannedLocal = scanFolder(
@@ -2012,7 +2036,7 @@ extension ManagedIndexStore {
         scannedLocal = dedupe(scannedLocal)
 
         var scannedRemote: [PondScannedFile] = []
-        if let driveRoot = input.driveRoot {
+        if let driveRoot = effectiveDriveRoot {
             let managedFolder = driveRoot.appendingPathComponent("MyDataPond", isDirectory: true)
             migrateToDateFolders(managedFolder: managedFolder)
             scannedRemote += scanFolder(
@@ -2037,7 +2061,7 @@ extension ManagedIndexStore {
             entries: merged,
             scannedLocal: scannedLocal,
             scannedRemote: scannedRemote,
-            remoteScanned: input.driveRoot != nil,
+            remoteScanned: effectiveDriveRoot != nil,
             activeSourceIDs: input.activeSourceIDs,
             disabledSourceIDs: input.disabledSourceIDs,
             photosManaged: input.photosManaged,
@@ -2052,7 +2076,7 @@ extension ManagedIndexStore {
         // physical files from the drive managed folder.
         let (entries, orphanPaths) =
             PondManagedIndex.mergeDuplicateRemoteCopies(reconciled)
-        if let driveRoot = input.driveRoot {
+        if let driveRoot = effectiveDriveRoot {
             let managedFolder = driveRoot.appendingPathComponent(
                 "MyDataPond", isDirectory: true)
             for path in orphanPaths {
@@ -2078,7 +2102,9 @@ extension ManagedIndexStore {
                 errorMessage = "Could not save the local index: \(error.localizedDescription)"
             }
         }
-        if let driveIndexURL = input.driveIndexURL {
+        var driveUnreachable = input.driveRoot != nil && !driveReachable
+        if let driveIndexURL = input.driveIndexURL,
+           effectiveDriveRoot != nil {
             let driveFile = PondManagedIndexFile(
                 updatedAt: input.now,
                 entries: PondManagedIndex.remoteOnly(entries))
@@ -2086,11 +2112,21 @@ extension ManagedIndexStore {
                 do {
                     try data.write(to: driveIndexURL, options: .atomic)
                 } catch {
-                    errorMessage = "Could not save the drive index: \(error.localizedDescription)"
+                    // Detached mid-scan: skip silently and flip
+                    // to unavailable; a reachable drive's real
+                    // write failure still alerts.
+                    if let root = input.driveRoot,
+                       !DriveStore.isReachable(root: root) {
+                        driveUnreachable = true
+                    } else {
+                        errorMessage = "Could not save the drive index: \(error.localizedDescription)"
+                    }
                 }
             }
         }
-        return ScanOutcome(entries: entries, errorMessage: errorMessage)
+        return ScanOutcome(
+            entries: entries, errorMessage: errorMessage,
+            driveUnreachable: driveUnreachable)
     }
 
     fileprivate nonisolated static func loadIndex(at url: URL) -> [PondManagedEntry] {

@@ -132,7 +132,7 @@ final class DriveStore: ObservableObject {
     func recheck() {
         switch state {
         case .connected(let info):
-            if FileManager.default.fileExists(atPath: info.root.path) {
+            if Self.isReachable(root: info.root) {
                 state = .connected(makeInfo(root: info.root, name: info.name))
             } else {
                 stopAccessing()
@@ -143,6 +143,43 @@ final class DriveStore: ObservableObject {
         case .noDrive:
             break
         }
+    }
+
+    /// Probe the connected drive without rebuilding its info;
+    /// flips to `.unavailable` when it was detached. Returns
+    /// whether a drive is connected and reachable now.
+    @discardableResult
+    func probeConnected() -> Bool {
+        guard case .connected(let info) = state else { return false }
+        guard Self.isReachable(root: info.root) else {
+            stopAccessing()
+            state = .unavailable(name: info.name)
+            return false
+        }
+        return true
+    }
+
+    /// Mark the connected drive unavailable (detached), e.g.
+    /// after a background scan/write found it unreachable.
+    func markUnavailable() {
+        guard case .connected(let info) = state else { return }
+        stopAccessing()
+        state = .unavailable(name: info.name)
+    }
+
+    /// Reachability probe for a remembered drive root. Listing
+    /// must succeed: a detached mount point can still pass
+    /// `fileExists` while every real access fails.
+    nonisolated static func isReachable(root: URL) -> Bool {
+        let exists = FileManager.default.fileExists(atPath: root.path)
+        let listing = (try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: nil)) != nil
+        let total = (try? root.resourceValues(
+            forKeys: [.volumeTotalCapacityKey]))?.volumeTotalCapacity
+        return PondManagedDrive.isDriveReachable(
+            rootExists: exists,
+            listingSucceeded: listing,
+            totalCapacity: total.map(Int64.init))
     }
 
     // MARK: - Bookmark
@@ -170,7 +207,7 @@ final class DriveStore: ObservableObject {
             state = .unavailable(name: savedName)
             return
         }
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard Self.isReachable(root: url) else {
             url.stopAccessingSecurityScopedResource()
             state = .unavailable(name: savedName)
             return
