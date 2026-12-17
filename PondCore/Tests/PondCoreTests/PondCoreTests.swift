@@ -273,4 +273,31 @@ final class PondCoreTests: XCTestCase {
         XCTAssertEqual(dest.lastPathComponent, "校園團契邀請夏季2026.pdf")
         XCTAssertEqual(dest.pathExtension, "pdf")
     }
+
+    /// Regression: iCloud probe hung forever when PhotoKit
+    /// called neither handler. The race must return nil at
+    /// the deadline (and fire onTimeout), and return the
+    /// value when the operation finishes first.
+    func testPondTimeoutRace() async {
+        let fast = await PondTimeout.race(seconds: 5) { 42 }
+        XCTAssertEqual(fast, 42)
+
+        final class Flag: @unchecked Sendable {
+            var fired = false
+        }
+        let flag = Flag()
+        let started = Date()
+        let hung: Bool? = await PondTimeout.race(
+            seconds: 0.1,
+            onTimeout: { flag.fired = true }
+        ) {
+            // Simulates a request whose handlers never fire:
+            // ignores cancellation, completes very late.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            return true
+        }
+        XCTAssertNil(hung)
+        XCTAssertTrue(flag.fired)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1.0)
+    }
 }

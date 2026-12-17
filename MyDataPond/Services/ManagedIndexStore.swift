@@ -442,7 +442,7 @@ final class ManagedIndexStore: ObservableObject {
                     }
                 }
             }.value
-            activityMessage = "Checking iCloud…"
+            activityMessage = "Checking iCloud… 0 of \(metadata.count)"
             let needsDownload = await PhotosService
                 .probeNeedsDownload(
                     localIdentifiers: metadata.map(\.localIdentifier)

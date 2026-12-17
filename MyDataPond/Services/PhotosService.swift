@@ -185,12 +185,20 @@ enum PhotosService {
     /// means local, error means iCloud download needed.
     /// Returns IDs that need download. Concurrent, cancellable
     /// per request after the first chunk.
+    ///
+    /// Each asset has a deadline: some PhotoKit requests call
+    /// neither handler, which used to hang the whole scan on
+    /// "Checking iCloud…". A timed-out asset is treated as
+    /// on-device (needsDownload false) — archiving it still
+    /// works, PhotoKit just downloads during export — so the
+    /// scan always completes. Progress fires per asset.
     static func probeNeedsDownload(
         localIdentifiers: [String],
         onProgress: @escaping @Sendable (Int, Int) -> Void
     ) async -> Set<String> {
         var needs: Set<String> = []
         var done = 0
+        onProgress(0, localIdentifiers.count)
         let batchSize = 24
         var index = 0
         while index < localIdentifiers.count {
@@ -198,25 +206,18 @@ enum PhotosService {
                 localIdentifiers[index..<min(
                     index + batchSize, localIdentifiers.count)])
             index += batch.count
-            let results = await withTaskGroup(
-                of: (String, Bool).self
-            ) { group in
+            await withTaskGroup(of: (String, Bool).self) { group in
                 for id in batch {
                     group.addTask {
                         (id, await probeOne(localIdentifier: id))
                     }
                 }
-                var collected: [(String, Bool)] = []
-                for await result in group {
-                    collected.append(result)
+                for await (id, needsDownload) in group {
+                    if needsDownload { needs.insert(id) }
+                    done += 1
+                    onProgress(done, localIdentifiers.count)
                 }
-                return collected
             }
-            for (id, needsDownload) in results where needsDownload {
-                needs.insert(id)
-            }
-            done += batch.count
-            onProgress(done, localIdentifiers.count)
         }
         return needs
     }
@@ -231,23 +232,71 @@ enum PhotosService {
         else { return false }
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = false
-        return await withCheckedContinuation { continuation in
-            var resumed = false
-            var requestID: PHAssetResourceDataRequestID = 0
-            requestID = PHAssetResourceManager.default().requestData(
-                for: resource, options: options,
-                dataReceivedHandler: { _ in
-                    guard !resumed else { return }
-                    resumed = true
+        let requestBox = RequestIDBox()
+        let result = await PondTimeout.race(
+            seconds: 3,
+            onTimeout: {
+                if let requestID = requestBox.value {
                     PHAssetResourceManager.default()
                         .cancelDataRequest(requestID)
-                    continuation.resume(returning: false)
-                },
-                completionHandler: { error in
-                    guard !resumed else { return }
-                    resumed = true
-                    continuation.resume(returning: error != nil)
-                })
+                }
+            }
+        ) {
+            await withCheckedContinuation { continuation in
+                let once = ResumeOnce<Bool>()
+                once.install(continuation)
+                let requestID = PHAssetResourceManager.default()
+                    .requestData(
+                        for: resource, options: options,
+                        dataReceivedHandler: { _ in
+                            if once.resume(false) {
+                                if let id = requestBox.value {
+                                    PHAssetResourceManager.default()
+                                        .cancelDataRequest(id)
+                                }
+                            }
+                        },
+                        completionHandler: { error in
+                            once.resume(error != nil)
+                        })
+                requestBox.value = requestID
+            }
+        }
+        // Timeout: treat as on-device (see above).
+        return result ?? false
+    }
+
+    /// Thread-safe holder for the in-flight data request ID,
+    /// so the timeout / first-chunk paths can cancel it.
+    private final class RequestIDBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: PHAssetResourceDataRequestID?
+        var value: PHAssetResourceDataRequestID? {
+            get { lock.lock(); defer { lock.unlock() }; return stored }
+            set { lock.lock(); stored = newValue; lock.unlock() }
+        }
+    }
+
+    /// Lock-guarded single resume for PhotoKit handlers,
+    /// which may fire on any queue.
+    private final class ResumeOnce<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, Never>?
+        private var resumed = false
+        func install(_ continuation: CheckedContinuation<T, Never>) {
+            lock.lock(); self.continuation = continuation; lock.unlock()
+        }
+        @discardableResult
+        func resume(_ value: T) -> Bool {
+            lock.lock()
+            guard !resumed, let continuation else {
+                lock.unlock(); return false
+            }
+            resumed = true
+            self.continuation = nil
+            lock.unlock()
+            continuation.resume(returning: value)
+            return true
         }
     }
 
