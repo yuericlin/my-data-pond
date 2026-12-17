@@ -50,6 +50,7 @@ struct ManagedFilesView: View {
     @State private var connectErrorMessage: String?
     @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
     @State private var showWelcome = false
+    @State private var showModePopover = false
     @ScaledMetric(relativeTo: .footnote) private var countDotSize: CGFloat = 8
 
     private enum ActiveSheet: Identifiable {
@@ -355,17 +356,12 @@ struct ManagedFilesView: View {
     /// to the top 100. A funnel + count marks an active filter.
 
     /// Top-left mode pill: one icon, one word per mode.
+    /// Custom popover (not Menu) so Duplicates can show the
+    /// copy icon with a find-glass overlay and the selected
+    /// mode a checkmark.
     private var modeMenu: some View {
-        Menu {
-            Picker("Mode", selection: Binding(
-                get: { mode },
-                set: { switchMode(to: $0) }
-            )) {
-                ForEach(PondMode.allCases, id: \.self) { candidate in
-                    Label(candidate.label, systemImage: modeSymbol(candidate))
-                        .tag(candidate)
-                }
-            }
+        Button {
+            showModePopover = true
         } label: {
             HStack(spacing: 6) {
                 modeIcon(mode)
@@ -380,14 +376,33 @@ struct ManagedFilesView: View {
             .foregroundStyle(Color.white)
         }
         .accessibilityLabel("Mode: \(mode.label)")
-    }
-
-    private func modeSymbol(_ candidate: PondMode) -> String {
-        switch candidate {
-        case .archive: return "archivebox"
-        case .duplicates: return "doc.text.magnifyingglass"
-        case .retrieve: return "arrow.down.doc"
-        case .settings: return "gearshape"
+        .popover(isPresented: $showModePopover) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(PondMode.allCases, id: \.self) { candidate in
+                    Button {
+                        showModePopover = false
+                        switchMode(to: candidate)
+                    } label: {
+                        HStack(spacing: 10) {
+                            modeIcon(candidate)
+                                .frame(minWidth: 28)
+                            Text(candidate.label)
+                            Spacer()
+                            if candidate == mode {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                        .font(.body)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(8)
+            .frame(minWidth: 220)
+            .presentationCompactAdaptation(.popover)
         }
     }
 
