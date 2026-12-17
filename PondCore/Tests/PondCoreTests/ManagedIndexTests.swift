@@ -940,3 +940,23 @@ extension ManagedIndexTests {
         XCTAssertEqual(loc.slotKey, scanned.slotKey)
     }
 }
+
+extension ManagedIndexTests {
+    func testPondDateFolderDestination() {
+        // 2026-12-17 13:06 CST = 19:06 UTC.
+        let date = Date(timeIntervalSince1970: 1_797_534_360)
+        let chicago = TimeZone(identifier: "America/Chicago")!
+        XCTAssertEqual(
+            PondDateFolder.name(for: date, timeZone: chicago),
+            "2026-12-17")
+        // Retrieve and Archive share the dated layout.
+        XCTAssertEqual(
+            PondDateFolder.relativePath(
+                fileName: "song.mp3", date: date,
+                timeZone: chicago),
+            "2026-12-17/song.mp3")
+        XCTAssertTrue(PondDateFolder.isDateFolderName("2026-12-17"))
+        XCTAssertFalse(PondDateFolder.isDateFolderName("MyDataPond"))
+        XCTAssertFalse(PondDateFolder.isDateFolderName("2026-12-7"))
+    }
+}

@@ -560,7 +560,7 @@ final class ManagedIndexStore: ObservableObject {
     }
 
     /// Bring Back from Drive: only Remote selections; copies land
-    /// in the iPhone `MyDataPond/` folder, the drive copy stays,
+    /// in the iPhone `MyDataPond/YYYY-MM-DD/` folder, the drive copy stays,
     /// and the file becomes Synced.
     func bringBack(selectedIDs: Set<String>, orderedIDs: [String] = []) async {
         await transfer(
@@ -1026,23 +1026,22 @@ final class ManagedIndexStore: ObservableObject {
         }
     }
 
-    /// Where new copies land for an action: the drive's
-    /// `MyDataPond/` for Copy/Move, the iPhone's for Bring Back.
+    /// Where new copies land for an action: the dated
+    /// subfolder `MyDataPond/YYYY-MM-DD/` (by transfer date)
+    /// on the drive for Archive/Migrate, on this device for
+    /// Retrieve — same layout both sides.
     private func destinationFolder(
         for action: PondTransferAction
     ) -> URL? {
+        let dateFolder = PondDateFolder.name(for: Date())
         switch action {
         case .copyToDrive, .moveToDrive:
-            // Archive by date: MyDataPond/YYYY-MM-DD/
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd"
-            formatter.locale = Locale(identifier: "en_US_POSIX")
             return connectedInfo?.root
                 .appendingPathComponent("MyDataPond", isDirectory: true)
-                .appendingPathComponent(
-                    formatter.string(from: Date()), isDirectory: true)
+                .appendingPathComponent(dateFolder, isDirectory: true)
         case .bringBack:
             return driveStore.localRoot
+                .appendingPathComponent(dateFolder, isDirectory: true)
         }
     }
 
@@ -1909,9 +1908,6 @@ extension ManagedIndexStore {
             includingPropertiesForKeys: [
                 .isDirectoryKey, .contentModificationDateKey])
         else { return }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
         for item in items {
             let values = try? item.resourceValues(forKeys: [
                 .isDirectoryKey, .contentModificationDateKey])
@@ -1920,7 +1916,7 @@ extension ManagedIndexStore {
             else { continue }
             let date = values?.contentModificationDate ?? Date()
             let folder = managedFolder.appendingPathComponent(
-                formatter.string(from: date), isDirectory: true)
+                PondDateFolder.name(for: date), isDirectory: true)
             try? fm.createDirectory(
                 at: folder, withIntermediateDirectories: true)
             var destination = folder.appendingPathComponent(
@@ -1996,9 +1992,8 @@ extension ManagedIndexStore {
                 let isDir = (try? folder.resourceValues(
                     forKeys: [.isDirectoryKey]))?.isDirectory == true
                 guard isDir,
-                      folder.lastPathComponent.range(
-                        of: "^\\d{4}-\\d{2}-\\d{2}$",
-                        options: .regularExpression) != nil,
+                      PondDateFolder.isDateFolderName(
+                        folder.lastPathComponent),
                       (try? fm.contentsOfDirectory(
                         atPath: folder.path))?.isEmpty == true
                 else { continue }
@@ -2019,6 +2014,11 @@ extension ManagedIndexStore {
             : input.preservedRemoteEntries
         let merged = PondManagedIndex.merge(local: localEntries, remote: driveEntries)
 
+        // Loose files in the device MyDataPond/ root (e.g.
+        // retrieved before dated folders) move into
+        // YYYY-MM-DD/ by modified date, mirroring the drive;
+        // the scan below then indexes the new locations.
+        migrateToDateFolders(managedFolder: input.localRoot)
         var scannedLocal = scanFolder(
             root: input.localRoot, side: .local,
             kind: .managedFolder, sourceID: nil, rootName: "MyDataPond",
@@ -2337,7 +2337,8 @@ extension ManagedIndexStore {
             case .success(let success):
                 if let location = success.location {
                     namesLowercased.insert(
-                        location.relativePath.lowercased())
+                        (location.relativePath as NSString)
+                            .lastPathComponent.lowercased())
                 }
                 outcome.successes.append(success)
             case .failure(let failure):
@@ -2456,9 +2457,8 @@ extension ManagedIndexStore {
             let destination = destinationFolder.appendingPathComponent(unique)
             let location = PondManagedLocation(
                 kind: .managedFolder, rootName: "MyDataPond",
-                relativePath: input.action == .bringBack
-                    ? unique
-                    : "\(destinationFolder.lastPathComponent)/\(unique)")
+                relativePath:
+                    "\(destinationFolder.lastPathComponent)/\(unique)")
 
             // Move hashes the local source once, before copying,
             // so the drive copy can be verified against it.

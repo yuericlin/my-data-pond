@@ -11,6 +11,42 @@ import Foundation
 /// hashing, copying, and persistence. Foundation-only (Linux-safe).
 
 
+/// Dated subfolders inside each side's `MyDataPond/` managed
+/// folder: new copies land in `MyDataPond/YYYY-MM-DD/` by the
+/// date of the Archive/Migrate/Retrieve, and loose files are
+/// migrated into the folder for their modified date, so no
+/// single folder grows without bound. Both sides use the
+/// same layout.
+public enum PondDateFolder {
+    /// "2026-12-17" for a date, in the given time zone
+    /// (the device's by default).
+    public static func name(
+        for date: Date, timeZone: TimeZone = .current
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        return formatter.string(from: date)
+    }
+
+    /// Index relative path of a file inside its date folder,
+    /// e.g. "2026-12-17/song.mp3".
+    public static func relativePath(
+        fileName: String, date: Date,
+        timeZone: TimeZone = .current
+    ) -> String {
+        name(for: date, timeZone: timeZone) + "/" + fileName
+    }
+
+    /// True for a "YYYY-MM-DD" folder name.
+    public static func isDateFolderName(_ name: String) -> Bool {
+        name.range(
+            of: "^\\d{4}-\\d{2}-\\d{2}$",
+            options: .regularExpression) != nil
+    }
+}
+
 /// Path normalization. iOS enumerators return `/private/var/...`
 /// while sandbox roots are `/var/...` (same folder via symlink);
 /// a naive prefix strip then stores the absolute path as the
