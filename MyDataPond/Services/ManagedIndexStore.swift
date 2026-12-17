@@ -1754,11 +1754,13 @@ final class ManagedIndexStore: ObservableObject {
             return (driveStore.localRoot.appendingPathComponent(location.relativePath), nil)
         case (.remote, .managedFolder):
             guard let root = connectedInfo?.root else { return nil }
+            let accessing = root.startAccessingSecurityScopedResource() ? root : nil
             return (root.appendingPathComponent("MyDataPond", isDirectory: true)
-                .appendingPathComponent(location.relativePath), nil)
+                .appendingPathComponent(location.relativePath), accessing)
         case (.remote, .pickedFolder), (.remote, .pickedFile):
             guard let root = connectedInfo?.root else { return nil }
-            return (root.appendingPathComponent(location.relativePath), nil)
+            let accessing = root.startAccessingSecurityScopedResource() ? root : nil
+            return (root.appendingPathComponent(location.relativePath), accessing)
         case (.local, .photos), (.remote, .photos):
             // REQ-MI-10: no file URL; preview exports to a temp
             // file via exportPhotosPreview(for:).

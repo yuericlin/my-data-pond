@@ -252,4 +252,25 @@ final class PondCoreTests: XCTestCase {
         XCTAssertEqual(negative?.managedBytes, 0)
         XCTAssertEqual(negative?.otherBytes, 1000)
     }
+
+    func testPreviewNeedsSandboxCopy() {
+        let home = "/var/mobile/Containers/Data/Application/UUID"
+        XCTAssertFalse(PondPreview.needsSandboxCopy(
+            path: home + "/Documents/MyDataPond/a.pdf",
+            sandboxRoot: home))
+        XCTAssertFalse(PondPreview.needsSandboxCopy(
+            path: home + "/tmp/preview-x/a.pdf", sandboxRoot: home))
+        // Drive / picked files: Quick Look cannot use the
+        // app's security-scoped access, copy first.
+        XCTAssertTrue(PondPreview.needsSandboxCopy(
+            path: "/Volumes/kingston/MyDataPond/2026-12-16/校園.pdf",
+            sandboxRoot: home))
+        XCTAssertTrue(PondPreview.needsSandboxCopy(
+            path: home + "-other/a.pdf", sandboxRoot: home))
+        let dest = PondPreview.sandboxCopyDestination(
+            tempDirectory: URL(fileURLWithPath: "/tmp"),
+            fileName: "校園團契邀請夏季2026.pdf", unique: "preview-1")
+        XCTAssertEqual(dest.lastPathComponent, "校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(dest.pathExtension, "pdf")
+    }
 }
