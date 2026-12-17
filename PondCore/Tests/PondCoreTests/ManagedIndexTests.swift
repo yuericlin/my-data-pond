@@ -825,3 +825,100 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(PondManagedIndex.managedRemoteBytes([]), 0)
     }
 }
+
+extension ManagedIndexTests {
+    func testModeDefaultsAndStateRoundTrip() throws {
+        let roots = [
+            "iPhone Photos", "iPhone MyDataPond",
+            "iPhone god-s-word-export", "Drive kingston",
+            "Drive MyDataPond",
+        ]
+        let archive = PondMode.archive.defaultState(roots: roots)
+        XCTAssertEqual(archive.sortField, .size)
+        XCTAssertFalse(archive.ascending)
+        // Pre-selections are visible root nodes, individually
+        // checked in the tree — no hidden bare "iPhone".
+        XCTAssertEqual(archive.locations, [
+            "iPhone Photos", "iPhone MyDataPond",
+            "iPhone god-s-word-export",
+        ])
+        XCTAssertEqual(
+            PondMode.duplicates.defaultState(roots: roots).sortField,
+            .name)
+        XCTAssertTrue(
+            PondMode.duplicates.defaultState(roots: roots)
+                .filter.isEmpty)
+        XCTAssertEqual(
+            PondMode.retrieve.defaultState(roots: roots).locations,
+            ["Drive kingston", "Drive MyDataPond"])
+        // Legacy stored hidden prefixes expand to visible roots;
+        // user selections beside them are kept.
+        let legacy = PondModeState(
+            sortField: .size, ascending: false,
+            locations: ["iPhone", "iPhone MyDataPond"])
+        XCTAssertEqual(legacy.sanitized(roots: roots).locations, [
+            "iPhone Photos", "iPhone MyDataPond",
+            "iPhone god-s-word-export",
+        ])
+        // A user-cleared selection stays cleared.
+        let cleared = PondModeState(
+            sortField: .size, ascending: false, locations: [])
+        XCTAssertTrue(cleared.sanitized(roots: roots).locations.isEmpty)
+        // Bare side prefix no longer matches anything.
+        var bare = PondManagedFilter()
+        bare.locations = ["iPhone"]
+        let photo = entry(
+            size: 1, local: PondManagedLocation(
+                kind: .photos, sourceID: nil, rootName: "Photos",
+                relativePath: "IMG_1.JPG", present: true))
+        XCTAssertFalse(bare.matches(photo))
+        var visible = PondManagedFilter()
+        visible.locations = ["iPhone MyDataPond"]
+        XCTAssertFalse(visible.matches(photo))
+        visible.locations = ["iPhone Photos"]
+        XCTAssertTrue(visible.matches(photo))
+        var filter = PondManagedFilter()
+        filter.locations = ["Drive kingston/old-backups"]
+        filter.types = ["JPG"]
+        let state = PondModeState(
+            sortField: .size, ascending: false, filter: filter)
+        let data = try JSONEncoder().encode(state)
+        let decoded = try JSONDecoder().decode(
+            PondModeState.self, from: data)
+        XCTAssertEqual(decoded, state)
+        XCTAssertEqual(decoded.filter.locations, filter.locations)
+    }
+}
+
+extension ManagedIndexTests {
+    func testPondPathAbsoluteRelativeBug() {
+        let root = "/var/mobile/Containers/Data/Application/ABC/Documents/MyDataPond"
+        let abs = "/private/var/mobile/Containers/Data/Application/ABC/Documents/MyDataPond/校園團契邀請夏季2026.pdf"
+        XCTAssertEqual(
+            PondPath.relative(path: abs, inside: root),
+            "校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(
+            PondPath.relative(path: root + "/a/b.pdf", inside: "/private" + root),
+            "a/b.pdf")
+        XCTAssertNil(PondPath.relative(path: "/etc/passwd", inside: root))
+        // Existing stored absolute path: display + resolve repaired.
+        let loc = PondManagedLocation(
+            kind: .managedFolder, rootName: "MyDataPond",
+            relativePath: abs)
+        XCTAssertEqual(loc.displayPath, "MyDataPond/校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(
+            PondPath.resolved(root: root, relativePath: abs),
+            root + "/校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(
+            PondPath.resolved(root: root, relativePath: "2026-12-16/x.pdf"),
+            root + "/2026-12-16/x.pdf")
+        XCTAssertEqual(
+            PondPath.resolved(root: root, relativePath: "/Volumes/USB/x.pdf"),
+            "/Volumes/USB/x.pdf")
+        // Slot identity matches a correctly-scanned entry.
+        let scanned = PondManagedLocation(
+            kind: .managedFolder, rootName: "MyDataPond",
+            relativePath: "校園團契邀請夏季2026.pdf")
+        XCTAssertEqual(loc.slotKey, scanned.slotKey)
+    }
+}

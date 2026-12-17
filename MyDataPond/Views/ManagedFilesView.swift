@@ -17,7 +17,8 @@ struct ManagedFilesView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var searchText = ""
-    @State private var sortField: PondManagedSortField = .time
+    @State private var mode: PondMode = .archive
+    @State private var sortField: PondManagedSortField = .size
     @State private var sortAscending = false
     @State private var limit = PondManagedIndex.pageSize
     @State private var selectedIDs: Set<String> = []
@@ -38,6 +39,12 @@ struct ManagedFilesView: View {
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
     @State private var columnFilter = PondManagedFilter()
+    /// True once the user changes filter/sort in the current
+    /// mode; defaults apply only before that.
+    @State private var modeStateChosen = false
+    /// Suppresses saving while a default/remembered state is
+    /// being applied programmatically.
+    @State private var applyingModeState = false
     /// Drive connect flow, moved from the old Home view
     /// (REQ-UI-1): folder picker sheet + connect error alert.
     @State private var connectErrorMessage: String?
@@ -96,40 +103,18 @@ struct ManagedFilesView: View {
             store.entries, selectedIDs: pendingMoveIDs).count
     }
 
-    var body: some View {
+    // Body split into typed layers: one giant modifier chain
+    // timed out the type-checker in CI (line 159).
+    var body: some View { dialogContent }
+
+    private var coreContent: some View {
         VStack(spacing: 0) {
             capacityLine
             driveBanner
                 .padding(.horizontal)
                 .padding(.top, 4)
             sortBar
-            HStack(spacing: 8) {
-                searchField
-                Button {
-                    duplicatesMode.toggle()
-                    if duplicatesMode {
-                        Task { await store.findDuplicates() }
-                    }
-                } label: {
-                    ZStack {
-                        Image(systemName: "doc.on.doc")
-                        Image(systemName: "magnifyingglass")
-                            .font(.caption2)
-                            .offset(x: 6, y: 6)
-                    }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            duplicatesMode
-                                ? Color.accentColor
-                                : Color.secondary.opacity(0.2),
-                            in: Capsule())
-                        .foregroundStyle(
-                            duplicatesMode ? Color.white : Color.primary)
-                }
-                .accessibilityLabel("Find duplicates")
-            }
-            .padding(.trailing)
+            searchField
             .padding(.bottom, 8)
             countLine
             if !selectedIDs.isEmpty {
@@ -175,7 +160,17 @@ struct ManagedFilesView: View {
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .task { store.refreshIfNeeded() }
+    }
+
+    private var observedContent: some View {
+        coreContent
+        .task { restoreMode(); store.refreshIfNeeded() }
+        .onChange(of: sortField) { userChangedModeState() }
+        .onChange(of: sortAscending) { userChangedModeState() }
+        .onChange(of: columnFilter) { userChangedModeState() }
+        .onChange(of: store.entries.count) { _, _ in
+            reapplyDefaultIfUnchosen()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 // No rescan on return; only drive presence.
@@ -188,6 +183,10 @@ struct ManagedFilesView: View {
         .onChange(of: columnFilter) { _, _ in
             limit = PondManagedIndex.pageSize
         }
+    }
+
+    private var sheetContent: some View {
+        observedContent
         .confirmationDialog(
             "Merge duplicates?",
             isPresented: Binding(
@@ -230,6 +229,10 @@ struct ManagedFilesView: View {
                     }
             }
         }
+    }
+
+    private var dialogContent: some View {
+        sheetContent
         // One alert modifier for every alert this view can show
         // (manage prompt, connect error, action summary, error):
         // stacked .alert modifiers on one view are unreliable.
@@ -318,9 +321,126 @@ struct ManagedFilesView: View {
     /// (tapping the active field flips direction); long-press opens
     /// that column's filter sheet. Changing sort or filter resets
     /// to the top 100. A funnel + count marks an active filter.
+
+    private var modeMenu: some View {
+        Menu {
+            ForEach(PondMode.allCases, id: \.self) { candidate in
+                Button {
+                    switchMode(to: candidate)
+                } label: {
+                    if candidate == mode {
+                        Label(candidate.label, systemImage: "checkmark")
+                    } else {
+                        Text(candidate.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(mode.label)
+                Image(systemName: "chevron.up.chevron.down")
+                    .imageScale(.small)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.accentColor, in: Capsule())
+            .foregroundStyle(Color.white)
+        }
+        .accessibilityLabel("Mode: \(mode.label)")
+    }
+
+    /// Visible Location-tree root paths, for mode defaults.
+    private var locationRoots: [String] {
+        PondManagedIndex.locationTree(store.entries).map(\.path)
+    }
+
+    private func applyModeState(_ state: PondModeState) {
+        applyingModeState = true
+        sortField = state.sortField
+        sortAscending = state.ascending
+        columnFilter = state.filter
+        // onChange fires after this returns; clear next runloop.
+        DispatchQueue.main.async { applyingModeState = false }
+    }
+
+    private func switchMode(to newMode: PondMode) {
+        if modeStateChosen { saveModeState() }
+        mode = newMode
+        UserDefaults.standard.set(newMode.rawValue, forKey: "pond.mode")
+        let roots = locationRoots
+        if let saved = loadModeState(newMode) {
+            modeStateChosen = true
+            applyModeState(saved.sanitized(roots: roots))
+        } else {
+            modeStateChosen = false
+            applyModeState(newMode.defaultState(roots: roots))
+        }
+        duplicatesMode = newMode == .duplicates
+        limit = PondManagedIndex.pageSize
+        if duplicatesMode {
+            Task { await store.findDuplicates() }
+        }
+    }
+
+    private func userChangedModeState() {
+        guard !applyingModeState else { return }
+        modeStateChosen = true
+        saveModeState()
+    }
+
+    /// Before the user chooses in this mode, defaults track
+    /// the visible roots (entries/drive may arrive after the
+    /// mode was applied). Once chosen, never re-applied.
+    private func reapplyDefaultIfUnchosen() {
+        guard !modeStateChosen,
+              loadModeState(mode) == nil else { return }
+        let state = mode.defaultState(roots: locationRoots)
+        if state.filter.locations != columnFilter.locations {
+            applyModeState(state)
+        }
+    }
+
+    private func saveModeState() {
+        let state = PondModeState(
+            sortField: sortField, ascending: sortAscending,
+            filter: columnFilter)
+        if let data = try? JSONEncoder().encode(state) {
+            UserDefaults.standard.set(
+                data, forKey: "pond.modeState.\(mode.rawValue)")
+        }
+    }
+
+    private func loadModeState(_ mode: PondMode) -> PondModeState? {
+        guard let data = UserDefaults.standard.data(
+            forKey: "pond.modeState.\(mode.rawValue)")
+        else { return nil }
+        return try? JSONDecoder().decode(PondModeState.self, from: data)
+    }
+
+    /// Restore remembered mode/state once at launch.
+    private func restoreMode() {
+        let saved = UserDefaults.standard.string(forKey: "pond.mode")
+            .flatMap(PondMode.init(rawValue:)) ?? .archive
+        mode = saved
+        let roots = locationRoots
+        if let state = loadModeState(saved) {
+            modeStateChosen = true
+            applyModeState(state.sanitized(roots: roots))
+        } else {
+            modeStateChosen = false
+            applyModeState(saved.defaultState(roots: roots))
+        }
+        duplicatesMode = saved == .duplicates
+        if duplicatesMode {
+            Task { await store.findDuplicates() }
+        }
+    }
+
     private var sortBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                modeMenu
                 HStack(spacing: 0) {
                     ForEach(PondManagedSortField.allCases, id: \.self) { field in
                         sortButton(field)

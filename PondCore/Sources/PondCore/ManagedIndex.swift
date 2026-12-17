@@ -10,6 +10,72 @@ import Foundation
 /// model + merge/filter/sort/paging logic; the app owns scanning,
 /// hashing, copying, and persistence. Foundation-only (Linux-safe).
 
+
+/// Path normalization. iOS enumerators return `/private/var/...`
+/// while sandbox roots are `/var/...` (same folder via symlink);
+/// a naive prefix strip then stores the absolute path as the
+/// "relative" path and preview builds a nonexistent URL.
+public enum PondPath {
+    private static func variants(_ path: String) -> [String] {
+        var p = path
+        while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+        if p.hasPrefix("/private/") {
+            return [p, String(p.dropFirst("/private".count))]
+        }
+        if p.hasPrefix("/") {
+            return [p, "/private" + p]
+        }
+        return [p]
+    }
+
+    /// True relative path of `path` inside `root`, tolerant of
+    /// the /private symlink prefix. Nil when outside.
+    public static func relative(path: String, inside root: String) -> String? {
+        for p in variants(path) {
+            for r in variants(root) {
+                if p == r { return "" }
+                if p.hasPrefix(r + "/") {
+                    return String(p.dropFirst(r.count + 1))
+                }
+            }
+        }
+        return nil
+    }
+
+    public static func isInside(path: String, root: String) -> Bool {
+        relative(path: path, inside: root) != nil
+    }
+
+    /// Repair a stored relativePath that is actually absolute:
+    /// keep the part after the last `/<rootName>/`, else the
+    /// file name. Already-relative paths pass through.
+    public static func sanitizedRelative(
+        _ relativePath: String, rootName: String
+    ) -> String {
+        guard relativePath.hasPrefix("/") else { return relativePath }
+        let marker = "/" + rootName + "/"
+        if let range = relativePath.range(
+            of: marker, options: .backwards) {
+            return String(relativePath[range.upperBound...])
+        }
+        return (relativePath as NSString).lastPathComponent
+    }
+
+    /// Absolute path for a stored relativePath under `root`.
+    /// Absolute stored paths inside root are rebased onto root;
+    /// other absolute paths are used as-is (they may exist).
+    public static func resolved(root: String, relativePath: String) -> String {
+        let root = variants(root)[0]
+        if relativePath.hasPrefix("/") {
+            if let rel = relative(path: relativePath, inside: root) {
+                return rel.isEmpty ? root : root + "/" + rel
+            }
+            return relativePath
+        }
+        return relativePath.isEmpty ? root : root + "/" + relativePath
+    }
+}
+
 public enum PondManagedSide: String, Codable, Equatable, Sendable {
     case local
     case remote
@@ -63,13 +129,15 @@ public struct PondManagedLocation: Codable, Equatable, Sendable {
 
     /// Human-readable location, e.g. "MyDataPond/Photos/cat.jpg".
     public var displayPath: String {
-        relativePath.isEmpty ? rootName : "\(rootName)/\(relativePath)"
+        let rel = PondPath.sanitizedRelative(
+            relativePath, rootName: rootName)
+        return rel.isEmpty ? rootName : "\(rootName)/\(rel)"
     }
 
     /// Identity of the slot this location occupies, for matching a
     /// scanned file back to its index entry.
     public var slotKey: String {
-        "\(kind.rawValue)|\(sourceID ?? "")|\(relativePath.lowercased())"
+        "\(kind.rawValue)|\(sourceID ?? "")|\(PondPath.sanitizedRelative(relativePath, rootName: rootName).lowercased())"
     }
 }
 
@@ -343,7 +411,7 @@ public struct PondScannedFile: Equatable, Sendable {
     }
 }
 
-public enum PondManagedSortField: String, CaseIterable, Sendable {
+public enum PondManagedSortField: String, CaseIterable, Codable, Sendable {
     case name
     case time
     case type
@@ -1258,5 +1326,116 @@ public enum PondManagedIndex {
         inListOrder(
             entries.filter { selectedIDs.contains($0.id) && $0.canBringBack },
             orderedIDs: orderedIDs)
+    }
+}
+
+/// Main-view modes: Archive / Find Duplicates / Retrieve.
+/// Each mode remembers its own filter + sort.
+public enum PondMode: String, CaseIterable, Codable, Sendable {
+    case archive
+    case duplicates
+    case retrieve
+
+    public var label: String {
+        switch self {
+        case .archive: return "Archive"
+        case .duplicates: return "Find Duplicates"
+        case .retrieve: return "Retrieve"
+        }
+    }
+
+    /// Default state before the user chooses anything in this
+    /// mode. Location pre-selections are the actual visible
+    /// root nodes (e.g. "iPhone Photos", "Drive kingston"),
+    /// never a bare side prefix ("iPhone" / "Drive") that
+    /// would match invisibly in the Location tree.
+    public func defaultState(roots: [String]) -> PondModeState {
+        switch self {
+        case .archive:
+            return PondModeState(
+                sortField: .size, ascending: false,
+                locations: Set(roots.filter {
+                    $0.hasPrefix("iPhone ") }))
+        case .duplicates:
+            return PondModeState(
+                sortField: .name, ascending: true, locations: [])
+        case .retrieve:
+            return PondModeState(
+                sortField: .time, ascending: false,
+                locations: Set(roots.filter {
+                    $0.hasPrefix("Drive ") }))
+        }
+    }
+}
+
+/// Persisted per-mode filter + sort (Codable for UserDefaults).
+public struct PondModeState: Codable, Equatable, Sendable {
+    public var sortField: PondManagedSortField
+    public var ascending: Bool
+    public var nameSubstring: String = ""
+    public var types: Set<String> = []
+    public var createdFrom: Date?
+    public var createdTo: Date?
+    public var statuses: Set<PondManagedStatus> = []
+    public var locations: Set<String> = []
+    public var minSize: Int64?
+    public var maxSize: Int64?
+
+    public init(
+        sortField: PondManagedSortField, ascending: Bool,
+        locations: Set<String>
+    ) {
+        self.sortField = sortField
+        self.ascending = ascending
+        self.locations = locations
+    }
+
+    public init(
+        sortField: PondManagedSortField, ascending: Bool,
+        filter: PondManagedFilter
+    ) {
+        self.sortField = sortField
+        self.ascending = ascending
+        nameSubstring = filter.nameSubstring
+        types = filter.types
+        createdFrom = filter.createdFrom
+        createdTo = filter.createdTo
+        statuses = filter.statuses
+        locations = filter.locations
+        minSize = filter.minSize
+        maxSize = filter.maxSize
+    }
+
+    /// Expand legacy hidden bare-side selections ("iPhone" /
+    /// "Drive", stored by earlier builds) into the visible
+    /// root nodes they matched, so every pre-selected choice
+    /// shows checked in the Location tree. Other selections
+    /// are kept as the user chose them.
+    public func sanitized(roots: [String]) -> PondModeState {
+        var state = self
+        var locations: Set<String> = []
+        for location in self.locations {
+            if location == "iPhone" || location == "Drive" {
+                locations.formUnion(roots.filter {
+                    $0.hasPrefix("\(location) ") })
+            } else {
+                locations.insert(location)
+            }
+        }
+        state.locations = locations
+        return state
+    }
+
+    public var filter: PondManagedFilter {
+        var filter = PondManagedFilter()
+        filter.nameSubstring = nameSubstring
+        filter.types = types
+        filter.createdFrom = createdFrom
+        filter.createdTo = createdTo
+        filter.statuses = statuses
+        filter.locations = locations
+        filter.minSize = minSize
+        filter.maxSize = maxSize
+        return filter
     }
 }

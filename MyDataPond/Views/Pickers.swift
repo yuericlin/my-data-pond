@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import QuickLook
+import PondCore
 
 /// System picker for choosing the drive's root folder (REQ-DR-1).
 struct FolderPicker: UIViewControllerRepresentable {
@@ -89,18 +90,79 @@ struct ImportPicker: UIViewControllerRepresentable {
 struct QuickLookPreview: View {
     var url: URL
     @Environment(\.dismiss) private var dismiss
+    @State private var preparedURL: URL?
+    @State private var tempFolder: URL?
+    @State private var failed = false
 
     var body: some View {
         NavigationStack {
-            QuickLookPreviewController(url: url)
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle(url.lastPathComponent)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                    }
+            Group {
+                if let preparedURL {
+                    QuickLookPreviewController(url: preparedURL)
+                } else if failed {
+                    Text("That file could not be opened for preview.")
+                        .foregroundStyle(.secondary)
+                        .padding()
+                } else {
+                    ProgressView()
                 }
+            }
+            .ignoresSafeArea(edges: .bottom)
+            .navigationTitle(url.lastPathComponent)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .task { await prepare() }
+        .onDisappear {
+            if let tempFolder {
+                try? FileManager.default.removeItem(at: tempFolder)
+            }
+        }
+    }
+
+    /// Quick Look runs out of process: security-scoped
+    /// access held by the app does not reach it, so a
+    /// drive/picked file previews as generic "data".
+    /// Copy outside-sandbox files into the sandbox first,
+    /// keeping the original name + extension.
+    private func prepare() async {
+        guard preparedURL == nil else { return }
+        let source = url
+        guard PondPreview.needsSandboxCopy(
+            path: source.path, sandboxRoot: NSHomeDirectory())
+        else {
+            preparedURL = source
+            return
+        }
+        let destination = PondPreview.sandboxCopyDestination(
+            tempDirectory: FileManager.default.temporaryDirectory,
+            fileName: source.lastPathComponent,
+            unique: "preview-\(UUID().uuidString)")
+        let copied = await Task.detached(priority: .userInitiated) {
+            () -> Bool in
+            let fm = FileManager.default
+            guard fm.isReadableFile(atPath: source.path) else {
+                return false
+            }
+            do {
+                try fm.createDirectory(
+                    at: destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true)
+                try fm.copyItem(at: source, to: destination)
+                return fm.isReadableFile(atPath: destination.path)
+            } catch {
+                return false
+            }
+        }.value
+        if copied {
+            tempFolder = destination.deletingLastPathComponent()
+            preparedURL = destination
+        } else {
+            failed = true
         }
     }
 }
