@@ -1907,6 +1907,16 @@ extension ManagedIndexStore {
             var destination = folder.appendingPathComponent(
                 item.lastPathComponent)
             if fm.fileExists(atPath: destination.path) {
+                // Same name+size already archived: loose copy
+                // is a duplicate, delete instead of renaming.
+                let looseSize = (try? item.resourceValues(
+                    forKeys: [.fileSizeKey]))?.fileSize
+                let destSize = (try? destination.resourceValues(
+                    forKeys: [.fileSizeKey]))?.fileSize
+                if let looseSize, looseSize == destSize {
+                    try? fm.removeItem(at: item)
+                    continue
+                }
                 let base = (item.lastPathComponent as NSString)
                     .deletingPathExtension
                 let ext = (item.lastPathComponent as NSString)
@@ -1921,6 +1931,23 @@ extension ManagedIndexStore {
                 } while fm.fileExists(atPath: destination.path)
             }
             try? fm.moveItem(at: item, to: destination)
+        }
+        // Remove empty date folders left behind.
+        if let folders = try? fm.contentsOfDirectory(
+            at: managedFolder,
+            includingPropertiesForKeys: [.isDirectoryKey]) {
+            for folder in folders {
+                let isDir = (try? folder.resourceValues(
+                    forKeys: [.isDirectoryKey]))?.isDirectory == true
+                guard isDir,
+                      folder.lastPathComponent.range(
+                        of: "^\\d{4}-\\d{2}-\\d{2}$",
+                        options: .regularExpression) != nil,
+                      (try? fm.contentsOfDirectory(
+                        atPath: folder.path))?.isEmpty == true
+                else { continue }
+                try? fm.removeItem(at: folder)
+            }
         }
     }
 
