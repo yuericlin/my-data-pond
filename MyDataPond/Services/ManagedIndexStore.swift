@@ -1932,6 +1932,43 @@ extension ManagedIndexStore {
             }
             try? fm.moveItem(at: item, to: destination)
         }
+        // Delete unique-named extras ("name 2.ext") left by
+        // migration collisions, in the managed folder and its
+        // date subfolders. Same name+size original beside it
+        // in the same folder is the keeper.
+        var physical: [(path: String, size: Int64)] = []
+        var foldersToCheck = [managedFolder]
+        if let subs = try? fm.contentsOfDirectory(
+            at: managedFolder,
+            includingPropertiesForKeys: [.isDirectoryKey]) {
+            foldersToCheck += subs.filter {
+                (try? $0.resourceValues(
+                    forKeys: [.isDirectoryKey]))?.isDirectory == true
+            }
+        }
+        for folder in foldersToCheck {
+            let prefix = folder == managedFolder
+                ? "" : folder.lastPathComponent + "/"
+            guard let files = try? fm.contentsOfDirectory(
+                at: folder,
+                includingPropertiesForKeys: [
+                    .isDirectoryKey, .fileSizeKey])
+            else { continue }
+            for file in files {
+                let values = try? file.resourceValues(
+                    forKeys: [.isDirectoryKey, .fileSizeKey])
+                guard values?.isDirectory != true,
+                      let size = values?.fileSize else { continue }
+                physical.append((
+                    path: prefix + file.lastPathComponent,
+                    size: Int64(size)))
+            }
+        }
+        for extra in PondManagedIndex.uniqueNamedExtraPaths(
+            files: physical) {
+            try? fm.removeItem(
+                at: managedFolder.appendingPathComponent(extra))
+        }
         // Remove empty date folders left behind.
         if let folders = try? fm.contentsOfDirectory(
             at: managedFolder,

@@ -950,6 +950,42 @@ public enum PondManagedIndex {
         return (result, orphans)
     }
 
+    /// Unique-named extra copies left on the drive by the
+    /// date-folder migration collision ("IMG_4402 2.MOV" beside
+    /// "IMG_4402.MOV", same size, same folder). Entry-level
+    /// merging cannot see these: the name differs, and a paired
+    /// Live Photo MOV is not its own entry. Returns the extra
+    /// relative paths for the caller to delete. A "name N.ext"
+    /// file with no same-size original beside it is kept.
+    public static func uniqueNamedExtraPaths(
+        files: [(path: String, size: Int64)]
+    ) -> [String] {
+        var byKey: [String: Int64] = [:]
+        for file in files {
+            byKey[file.path.lowercased()] = file.size
+        }
+        var extras: [String] = []
+        for file in files where file.size > 0 {
+            let dir = (file.path as NSString).deletingLastPathComponent
+            let name = (file.path as NSString).lastPathComponent
+            let ext = (name as NSString).pathExtension
+            let base = (name as NSString).deletingPathExtension
+            guard let space = base.lastIndex(of: " ") else { continue }
+            let suffix = base[base.index(after: space)...]
+            guard let number = Int(suffix), number >= 2,
+                  String(number) == suffix else { continue }
+            let originalBase = String(base[..<space])
+            let originalName = ext.isEmpty
+                ? originalBase : "\(originalBase).\(ext)"
+            let originalPath = dir.isEmpty
+                ? originalName : "\(dir)/\(originalName)"
+            if byKey[originalPath.lowercased()] == file.size {
+                extras.append(file.path)
+            }
+        }
+        return extras
+    }
+
     // MARK: - Filter, sort, paging (REQ-MI-3)
 
     /// Keyword filter over name and location, case/diacritic
