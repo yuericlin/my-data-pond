@@ -124,7 +124,55 @@ struct ManagedFilesView: View {
         }
     }
 
+    /// One canvas: contents change per mode, title is the
+    /// mode word, mode pill sits top-left.
     private var coreContent: some View {
+        modeContent
+        .navigationTitle(mode.label)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                modeMenu
+            }
+            if mode.showsFiles {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await store.refresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(store.isBusy)
+                    .accessibilityLabel("Refresh")
+                }
+            }
+        }
+        .overlay {
+            if store.isBusy && store.activeTransfer == nil {
+                VStack(spacing: 8) {
+                    ProgressView()
+                    Text(store.activityMessage ?? "Working…")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var modeContent: some View {
+        if mode == .settings {
+            VStack(spacing: 0) {
+                transferCard
+                ManagedSettingsView()
+            }
+        } else {
+            fileContent
+        }
+    }
+
+    private var fileContent: some View {
         VStack(spacing: 0) {
             capacityLine
             driveBanner
@@ -142,39 +190,6 @@ struct ManagedFilesView: View {
                 duplicatesList
             } else {
                 list
-            }
-        }
-        .navigationTitle("Managed Files")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                NavigationLink {
-                    ManagedSettingsView()
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("Managed folders and files settings")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await store.refresh() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(store.isBusy)
-                .accessibilityLabel("Refresh")
-            }
-        }
-        .overlay {
-            if store.isBusy && store.activeTransfer == nil {
-                VStack(spacing: 8) {
-                    ProgressView()
-                    Text(store.activityMessage ?? "Working…")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .padding()
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
     }
@@ -315,7 +330,7 @@ struct ManagedFilesView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("Search managed files", text: $searchText)
+            TextField("Search files", text: $searchText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             if !searchText.isEmpty {
@@ -339,32 +354,58 @@ struct ManagedFilesView: View {
     /// that column's filter sheet. Changing sort or filter resets
     /// to the top 100. A funnel + count marks an active filter.
 
+    /// Top-left mode pill: one icon, one word per mode.
     private var modeMenu: some View {
         Menu {
             ForEach(PondMode.allCases, id: \.self) { candidate in
                 Button {
                     switchMode(to: candidate)
                 } label: {
-                    if candidate == mode {
-                        Label(candidate.label, systemImage: "checkmark")
-                    } else {
+                    HStack(spacing: 8) {
+                        modeIcon(candidate)
                         Text(candidate.label)
+                        if candidate == mode {
+                            Spacer()
+                            Image(systemName: "checkmark")
+                        }
                     }
                 }
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
+                modeIcon(mode)
                 Text(mode.label)
                 Image(systemName: "chevron.up.chevron.down")
                     .imageScale(.small)
             }
             .font(.subheadline)
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .background(Color.accentColor, in: Capsule())
             .foregroundStyle(Color.white)
         }
         .accessibilityLabel("Mode: \(mode.label)")
+    }
+
+    @ViewBuilder
+    private func modeIcon(_ candidate: PondMode) -> some View {
+        switch candidate {
+        case .archive:
+            Image(systemName: "archivebox")
+        case .duplicates:
+            // Copy icon with find glass, as before.
+            ZStack(alignment: .bottomTrailing) {
+                Image(systemName: "doc.on.doc")
+                Image(systemName: "magnifyingglass")
+                    .font(.caption2)
+                    .offset(x: 6, y: 6)
+            }
+            .padding(.trailing, 4)
+        case .retrieve:
+            Image(systemName: "arrow.down.doc")
+        case .settings:
+            Image(systemName: "gearshape")
+        }
     }
 
     /// Visible Location-tree root paths, for mode defaults.
@@ -382,9 +423,17 @@ struct ManagedFilesView: View {
     }
 
     private func switchMode(to newMode: PondMode) {
-        if modeStateChosen { saveModeState() }
+        guard newMode != mode else { return }
+        if mode.showsFiles, modeStateChosen { saveModeState() }
         mode = newMode
         UserDefaults.standard.set(newMode.rawValue, forKey: "pond.mode")
+        duplicatesMode = newMode == .duplicates
+        limit = PondManagedIndex.pageSize
+        // Settings carries no filter/sort state.
+        guard newMode.showsFiles else {
+            modeStateChosen = false
+            return
+        }
         let roots = locationRoots
         if let saved = loadModeState(newMode) {
             modeStateChosen = true
@@ -393,15 +442,13 @@ struct ManagedFilesView: View {
             modeStateChosen = false
             applyModeState(newMode.defaultState(roots: roots))
         }
-        duplicatesMode = newMode == .duplicates
-        limit = PondManagedIndex.pageSize
         if duplicatesMode {
             Task { await store.findDuplicates() }
         }
     }
 
     private func userChangedModeState() {
-        guard !applyingModeState else { return }
+        guard mode.showsFiles, !applyingModeState else { return }
         modeStateChosen = true
         saveModeState()
     }
@@ -410,7 +457,7 @@ struct ManagedFilesView: View {
     /// the visible roots (entries/drive may arrive after the
     /// mode was applied). Once chosen, never re-applied.
     private func reapplyDefaultIfUnchosen() {
-        guard !modeStateChosen,
+        guard mode.showsFiles, !modeStateChosen,
               loadModeState(mode) == nil else { return }
         let state = mode.defaultState(roots: locationRoots)
         if state.filter.locations != columnFilter.locations {
@@ -419,6 +466,7 @@ struct ManagedFilesView: View {
     }
 
     private func saveModeState() {
+        guard mode.showsFiles else { return }
         let state = PondModeState(
             sortField: sortField, ascending: sortAscending,
             filter: columnFilter)
@@ -440,6 +488,12 @@ struct ManagedFilesView: View {
         let saved = UserDefaults.standard.string(forKey: "pond.mode")
             .flatMap(PondMode.init(rawValue:)) ?? .archive
         mode = saved
+        duplicatesMode = saved == .duplicates
+        // Settings carries no filter/sort state.
+        guard saved.showsFiles else {
+            modeStateChosen = false
+            return
+        }
         let roots = locationRoots
         if let state = loadModeState(saved) {
             modeStateChosen = true
@@ -448,7 +502,6 @@ struct ManagedFilesView: View {
             modeStateChosen = false
             applyModeState(saved.defaultState(roots: roots))
         }
-        duplicatesMode = saved == .duplicates
         if duplicatesMode {
             Task { await store.findDuplicates() }
         }
@@ -457,7 +510,6 @@ struct ManagedFilesView: View {
     private var sortBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                modeMenu
                 HStack(spacing: 0) {
                     ForEach(PondManagedSortField.allCases, id: \.self) { field in
                         sortButton(field)
@@ -1125,7 +1177,7 @@ struct ManagedFilesView: View {
                 }
             case .denied, .restricted:
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Photos access is denied, so photos cannot be shown here. Allow it in Settings, or turn Photos off in Managed Files settings.",
+                    Label("Photos access is denied, so photos cannot be shown here. Allow it in Settings, or turn Photos off in Settings.",
                           systemImage: "photo.on.rectangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -1305,7 +1357,7 @@ struct ManagedFilesView: View {
         switch activeAlert {
         case .managePrompt: return "Manage this drive with My Data Pond?"
         case .connectError: return "Could not connect"
-        case .summary: return "Managed Files"
+        case .summary: return mode.label
         case .error: return "Could not finish"
         case nil: return ""
         }

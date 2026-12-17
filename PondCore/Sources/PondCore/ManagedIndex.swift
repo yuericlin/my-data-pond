@@ -1329,20 +1329,28 @@ public enum PondManagedIndex {
     }
 }
 
-/// Main-view modes: Archive / Find Duplicates / Retrieve.
-/// Each mode remembers its own filter + sort.
+/// Main-view modes, one canvas: Archive / Duplicates /
+/// Retrieve / Settings. File modes remember their own
+/// filter + sort; Settings has none.
 public enum PondMode: String, CaseIterable, Codable, Sendable {
     case archive
     case duplicates
     case retrieve
+    case settings
 
+    /// One word per mode; also the page title.
     public var label: String {
         switch self {
         case .archive: return "Archive"
-        case .duplicates: return "Find Duplicates"
+        case .duplicates: return "Duplicates"
         case .retrieve: return "Retrieve"
+        case .settings: return "Settings"
         }
     }
+
+    /// Settings shows settings content instead of the file
+    /// list, so it carries no filter/sort state.
+    public var showsFiles: Bool { self != .settings }
 
     /// Default state before the user chooses anything in this
     /// mode. Location pre-selections are the actual visible
@@ -1364,6 +1372,9 @@ public enum PondMode: String, CaseIterable, Codable, Sendable {
                 sortField: .time, ascending: false,
                 locations: Set(roots.filter {
                     $0.hasPrefix("Drive ") }))
+        case .settings:
+            return PondModeState(
+                sortField: .name, ascending: true, locations: [])
         }
     }
 }

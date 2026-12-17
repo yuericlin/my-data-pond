@@ -851,6 +851,24 @@ extension ManagedIndexTests {
         XCTAssertEqual(
             PondMode.retrieve.defaultState(roots: roots).locations,
             ["Drive kingston", "Drive MyDataPond"])
+        // One canvas, one word per mode; Settings is a mode
+        // with no filter/sort state.
+        XCTAssertEqual(
+            PondMode.allCases.map(\.label),
+            ["Archive", "Duplicates", "Retrieve", "Settings"])
+        XCTAssertEqual(
+            PondMode.allCases.map(\.rawValue),
+            ["archive", "duplicates", "retrieve", "settings"])
+        XCTAssertTrue(PondMode.archive.showsFiles)
+        XCTAssertFalse(PondMode.settings.showsFiles)
+        XCTAssertTrue(
+            PondMode.settings.defaultState(roots: roots)
+                .filter.isEmpty)
+        XCTAssertEqual(
+            try JSONDecoder().decode(
+                PondMode.self,
+                from: JSONEncoder().encode(PondMode.settings)),
+            .settings)
         // Legacy stored hidden prefixes expand to visible roots;
         // user selections beside them are kept.
         let legacy = PondModeState(

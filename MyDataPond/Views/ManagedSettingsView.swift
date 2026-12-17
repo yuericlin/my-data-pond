@@ -2,7 +2,8 @@ import SwiftUI
 import Photos
 import PondCore
 
-/// Settings (REQ-UI-1, REQ-MI-5, REQ-MI-10, REQ-MI-11): USB
+/// Settings mode content, shown inline on the one canvas
+/// (REQ-UI-1, REQ-MI-5, REQ-MI-10, REQ-MI-11): USB
 /// Drive section first (status, connect/browse/manage/forget),
 /// then managed folders/files configuration — the built-in
 /// MyDataPond folders are always managed,
@@ -13,7 +14,6 @@ import PondCore
 /// Toggling off or removing a source stops managing it; files are
 /// not deleted.
 struct ManagedSettingsView: View {
-    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: ManagedIndexStore
     @EnvironmentObject private var driveStore: DriveStore
 
@@ -149,14 +149,6 @@ struct ManagedSettingsView: View {
         } message: {
             Text("Sessions, files, bytes, time, and the average speed start over. The last session is kept.")
         }
-        .navigationTitle("Managed Folders & Files")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { dismiss() }
-            }
-        }
         .sheet(item: $picker) { kind in
             if kind == .connectDrive {
                 FolderPicker { url in
@@ -176,11 +168,6 @@ struct ManagedSettingsView: View {
                     add(side: kind.side, urls: urls)
                 }
             }
-        }
-        .alert("Could not finish", isPresented: errorBinding) {
-            Button("OK", role: .cancel) { store.errorMessage = nil }
-        } message: {
-            Text(store.errorMessage ?? "")
         }
     }
 
@@ -419,7 +406,7 @@ struct ManagedSettingsView: View {
 
     private var photosDetail: String {
         guard store.managePhotos else {
-            return "Off — Photos items are not in Managed Files"
+            return "Off — Photos items are not shown"
         }
         switch store.photosAuthorization {
         case .authorized:
@@ -468,7 +455,7 @@ struct ManagedSettingsView: View {
     private func sourceDetail(_ source: PickedSource) -> String {
         let kind = source.isDirectory ? "Folder" : "File"
         guard source.enabled else {
-            return "\(kind) · Off — not in Managed Files"
+            return "\(kind) · Off — not shown"
         }
         let count = store.fileCount(for: source)
         let files = count == 1 ? "1 file" : "\(count) files"
@@ -506,13 +493,6 @@ struct ManagedSettingsView: View {
         if !failures.isEmpty {
             store.errorMessage = failures.joined(separator: "\n")
         }
-    }
-
-    private var errorBinding: Binding<Bool> {
-        Binding(
-            get: { store.errorMessage != nil },
-            set: { if !$0 { store.errorMessage = nil } }
-        )
     }
 
     /// REQ-UI-4: marketing version + build, e.g. "1.0 (4)".

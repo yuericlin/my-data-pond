@@ -577,7 +577,7 @@ final class ManagedIndexStore: ObservableObject {
         // REQ-MI-13: one job at a time. A paused/unfinished job
         // must be resumed or discarded before starting another.
         if let pendingJob {
-            errorMessage = "A \(pendingJob.action.label) job is paused with \(pendingJob.remainingFiles) file(s) remaining. Resume or discard it first (banner at the top of Managed Files)."
+            errorMessage = "A \(pendingJob.action.label) job is paused with \(pendingJob.remainingFiles) file(s) remaining. Resume or discard it first (banner at the top)."
             return
         }
         let eligible: [PondManagedEntry]
