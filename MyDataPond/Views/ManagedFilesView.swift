@@ -859,7 +859,13 @@ struct ManagedFilesView: View {
                     ForEach(
                         Array(group.enumerated()), id: \.element.id
                     ) { index, entry in
-                        VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ManagedThumbnailView(entry: entry)
+                                .contentShape(Rectangle())
+                                .onTapGesture { preview(entry) }
+                                .accessibilityLabel(
+                                    "Preview \(entry.name)")
+                            VStack(alignment: .leading, spacing: 2) {
                             HStack {
                                 Text(entry.name)
                                     .fontWeight(.semibold)
@@ -872,9 +878,10 @@ struct ManagedFilesView: View {
                             Text("\(entry.status.label) · \(PondFormat.byteSize(entry.size)) · \((entry.created ?? entry.modified).formatted(date: .abbreviated, time: .shortened))")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
-                            Text(entry.locationLabels.joined(separator: " · "))
+                            Text(entry.locationLabels.joined(separator: "\n"))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     Button("Merge This Group") {
