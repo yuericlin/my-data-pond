@@ -128,7 +128,7 @@ struct ManagedFilesView: View {
     /// mode word, mode pill sits top-left.
     private var coreContent: some View {
         modeContent
-        .navigationTitle(mode.label)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -357,18 +357,13 @@ struct ManagedFilesView: View {
     /// Top-left mode pill: one icon, one word per mode.
     private var modeMenu: some View {
         Menu {
-            ForEach(PondMode.allCases, id: \.self) { candidate in
-                Button {
-                    switchMode(to: candidate)
-                } label: {
-                    HStack(spacing: 8) {
-                        modeIcon(candidate)
-                        Text(candidate.label)
-                        if candidate == mode {
-                            Spacer()
-                            Image(systemName: "checkmark")
-                        }
-                    }
+            Picker("Mode", selection: Binding(
+                get: { mode },
+                set: { switchMode(to: $0) }
+            )) {
+                ForEach(PondMode.allCases, id: \.self) { candidate in
+                    Label(candidate.label, systemImage: modeSymbol(candidate))
+                        .tag(candidate)
                 }
             }
         } label: {
@@ -385,6 +380,15 @@ struct ManagedFilesView: View {
             .foregroundStyle(Color.white)
         }
         .accessibilityLabel("Mode: \(mode.label)")
+    }
+
+    private func modeSymbol(_ candidate: PondMode) -> String {
+        switch candidate {
+        case .archive: return "archivebox"
+        case .duplicates: return "doc.text.magnifyingglass"
+        case .retrieve: return "arrow.down.doc"
+        case .settings: return "gearshape"
+        }
     }
 
     @ViewBuilder
