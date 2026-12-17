@@ -486,7 +486,7 @@ final class ManagedIndexStore: ObservableObject {
         if result.driveUnreachable {
             driveStore.markUnavailable()
         }
-        activityMessage = "Updating index…"
+        activityMessage = "Updating file list…"
         entries = result.entries
         activityMessage = nil
         if let error = result.errorMessage {
@@ -596,20 +596,20 @@ final class ManagedIndexStore: ObservableObject {
         guard !eligible.isEmpty else {
             switch action {
             case .copyToDrive:
-                summaryMessage = "Nothing to copy: only Local files can be copied to the drive."
+                summaryMessage = "Nothing to archive: only Local Offline or Local iCloud files can be archived."
             case .moveToDrive:
-                summaryMessage = "Nothing to move: only Local or Archived files can be moved to the drive."
+                summaryMessage = "Nothing to migrate: only files on this device can be migrated."
             case .bringBack:
                 summaryMessage = "Nothing to retrieve: only Drive Only files can be retrieved."
             }
             return
         }
         if action != .bringBack && !isDriveManaged {
-            errorMessage = "Connect a managed drive first."
+            errorMessage = "Connect and manage a drive first."
             return
         }
         if action == .bringBack && !isDriveConnected {
-            errorMessage = "Connect the drive to bring files back from it."
+            errorMessage = "Connect the drive to retrieve files from it."
             return
         }
         guard let info = connectedInfo else { return }
@@ -1218,7 +1218,7 @@ final class ManagedIndexStore: ObservableObject {
         guard let driveRoot = connectedInfo?.root,
               let destinationFolder = destination?.folder
         else {
-            return (.failure("Connect a managed drive first."), timings)
+            return (.failure("Connect and manage a drive first."), timings)
         }
         guard let assetID = entry.local?.sourceID else {
             return (.failure("That item is no longer in Photos."), timings)
@@ -1514,7 +1514,7 @@ final class ManagedIndexStore: ObservableObject {
             }
             let firstComponent = relative.split(separator: "/").first.map(String.init) ?? ""
             if PondManagedDrive.isManagedFolderName(firstComponent) {
-                throw PondError.message("The .my-data-pond folder holds the index and cannot be managed as files.")
+                throw PondError.message("That folder is used by My Data Pond itself and cannot be added.")
             }
             if firstComponent.caseInsensitiveCompare("MyDataPond") == .orderedSame {
                 throw PondError.message("The drive's MyDataPond folder is always managed.")
@@ -2070,7 +2070,7 @@ extension ManagedIndexStore {
             now: input.now,
             onProgress: input.onProgress.map { report in
                 { done, total in
-                    report("Updating index… \(done) of \(total)")
+                    report("Updating file list… \(done) of \(total)")
                 }
             })
         // Merge duplicate drive copies and delete the extra
@@ -2100,7 +2100,7 @@ extension ManagedIndexStore {
                     withIntermediateDirectories: true)
                 try data.write(to: input.localIndexURL, options: .atomic)
             } catch {
-                errorMessage = "Could not save the local index: \(error.localizedDescription)"
+                errorMessage = "Could not save the file list on this device: \(error.localizedDescription)"
             }
         }
         var driveUnreachable = input.driveRoot != nil && !driveReachable
@@ -2120,7 +2120,7 @@ extension ManagedIndexStore {
                        !DriveStore.isReachable(root: root) {
                         driveUnreachable = true
                     } else {
-                        errorMessage = "Could not save the drive index: \(error.localizedDescription)"
+                        errorMessage = "Could not save the file list on the drive: \(error.localizedDescription)"
                     }
                 }
             }

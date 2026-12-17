@@ -53,8 +53,12 @@ struct FolderBrowserView: View {
     var body: some View {
         List {
             if displayedItems.isEmpty && !isBusy && !isSearching {
-                Text(isSearchActive ? "No matches in this folder or its subfolders." : "This folder is empty.")
-                    .foregroundStyle(.secondary)
+                PondEmptyStateView(
+                    icon: isSearchActive ? "magnifyingglass" : "folder",
+                    title: isSearchActive ? "No matches" : "Empty folder",
+                    detail: isSearchActive
+                        ? "Nothing in this folder or its subfolders matches."
+                        : "There are no files here yet.")
             }
             ForEach(displayedItems) { item in
                 row(for: item)

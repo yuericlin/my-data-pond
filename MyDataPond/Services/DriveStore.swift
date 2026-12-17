@@ -98,7 +98,7 @@ final class DriveStore: ObservableObject {
             forKeys: [.volumeIsInternalKey]))?.volumeIsInternal
         guard PondManagedDrive.isAcceptableDriveVolume(isInternal: isInternal) else {
             pickedURL.stopAccessingSecurityScopedResource()
-            throw PondError.message("That folder is on this \(PondDevice.name). Connect your USB drive and select its root folder instead.")
+            throw PondError.message("That folder is on this \(PondDevice.name). Plug in your USB drive and select the drive itself instead.")
         }
         do {
             let bookmark = try pickedURL.bookmarkData(
@@ -255,7 +255,7 @@ final class DriveStore: ObservableObject {
                 at: folder, withIntermediateDirectories: true)
             try writeMetadata(in: folder, displayName: info.name)
         } catch {
-            throw PondError.message("Could not create the managed folder: \(error.localizedDescription)")
+            throw PondError.message("Could not set up this drive: \(error.localizedDescription)")
         }
         state = .connected(makeInfo(root: info.root, name: info.name))
     }

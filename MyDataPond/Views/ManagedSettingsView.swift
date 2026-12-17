@@ -73,7 +73,7 @@ struct ManagedSettingsView: View {
                         }
                         addButtons(side: .remote)
                     } else {
-                        Label("\(info.name) is not managed yet. Use Manage Drive above to copy or move files to it.",
+                        Label("\(info.name) is not managed yet. Use Manage Drive above to archive files to it.",
                               systemImage: "externaldrive")
                             .foregroundStyle(.secondary)
                     }
@@ -128,6 +128,9 @@ struct ManagedSettingsView: View {
                 Text("My Data Pond is an independent file manager, not affiliated with or endorsed by Apple or any drive manufacturer. Your files stay on your \(PondDevice.name) and your drive — the app has no cloud and sends nothing anywhere. Always keep another copy of important files; use is at your own responsibility.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                NavigationLink("How My Data Pond works") {
+                    OnboardingView()
+                }
                 NavigationLink("Licenses and notices") {
                     LicensesView()
                 }
@@ -191,7 +194,7 @@ struct ManagedSettingsView: View {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("No drive connected")
-                    Text("Plug in a USB-C thumb drive, then connect it and select the drive itself (its root folder).")
+                    Text("Plug in a USB-C thumb drive, then tap Connect Drive and select the drive itself.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -428,7 +431,7 @@ struct ManagedSettingsView: View {
         case .denied, .restricted:
             return "Access denied — allow it in Settings > Privacy & Security > Photos"
         @unknown default:
-            return "Indexed in place"
+            return "Photos"
         }
     }
 

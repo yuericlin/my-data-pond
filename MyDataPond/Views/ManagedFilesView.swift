@@ -48,6 +48,8 @@ struct ManagedFilesView: View {
     /// Drive connect flow, moved from the old Home view
     /// (REQ-UI-1): folder picker sheet + connect error alert.
     @State private var connectErrorMessage: String?
+    @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
+    @State private var showWelcome = false
     @ScaledMetric(relativeTo: .footnote) private var countDotSize: CGFloat = 8
 
     private enum ActiveSheet: Identifiable {
@@ -105,7 +107,22 @@ struct ManagedFilesView: View {
 
     // Body split into typed layers: one giant modifier chain
     // timed out the type-checker in CI (line 159).
-    var body: some View { dialogContent }
+    var body: some View { welcomeContent }
+
+    /// First-run welcome, shown once and skippable; reopenable
+    /// from Settings > About.
+    private var welcomeContent: some View {
+        dialogContent
+        .sheet(isPresented: $showWelcome) {
+            OnboardingView {
+                hasSeenWelcome = true
+                showWelcome = false
+            }
+        }
+        .task {
+            if !hasSeenWelcome { showWelcome = true }
+        }
+    }
 
     private var coreContent: some View {
         VStack(spacing: 0) {
@@ -262,7 +279,7 @@ struct ManagedFilesView: View {
                 pendingMoveOrderIDs = []
             }
         } message: {
-            Text("\(pendingMoveCount) file(s) will be removed from this \(PondDevice.name). They will remain on the drive, and you can bring them back later.")
+            Text("\(pendingMoveCount) file(s) will be removed from this \(PondDevice.name). They stay on the drive and can be retrieved later.")
         }
         .confirmationDialog(
             "Delete?",
@@ -936,10 +953,21 @@ struct ManagedFilesView: View {
             photosBanner
 
             if page.total == 0 && !store.isBusy {
-                Text(searchText.isEmpty && columnFilter.isEmpty
-                    ? "No managed files yet. Photos and the MyDataPond folders are managed automatically; add more folders or files in settings (gear)."
-                    : "No managed files match the current search and filters.")
-                    .foregroundStyle(.secondary)
+                if searchText.isEmpty && columnFilter.isEmpty {
+                    PondEmptyStateView(
+                        icon: "tray",
+                        title: "No files yet",
+                        detail: "Photos and the MyDataPond folder appear here automatically. Add more in Settings (gear).")
+                } else {
+                    PondEmptyStateView(
+                        icon: "magnifyingglass",
+                        title: "No matches",
+                        detail: "Nothing matches the current search and filters.",
+                        actionTitle: "Clear Search & Filters") {
+                        searchText = ""
+                        columnFilter = PondManagedFilter()
+                    }
+                }
             }
 
             ForEach(page.visible) { entry in
@@ -972,8 +1000,10 @@ struct ManagedFilesView: View {
     private var duplicatesList: some View {
         List {
             if store.duplicateGroups.isEmpty && !store.isBusy {
-                Text("No duplicates found.")
-                    .foregroundStyle(.secondary)
+                PondEmptyStateView(
+                    icon: "checkmark.circle",
+                    title: "No duplicates",
+                    detail: "Every file here is a single copy.")
             }
             ForEach(
                 Array(store.duplicateGroups.enumerated()),
@@ -1035,7 +1065,7 @@ struct ManagedFilesView: View {
         switch driveStore.state {
         case .noDrive:
             VStack(alignment: .leading, spacing: 6) {
-                Label("No drive connected — showing local files and last known drive state. Plug in a USB-C thumb drive, then connect it and select the drive itself (its root folder); MyDataPond remembers it.",
+                Label("No drive connected. Plug in a USB-C thumb drive, tap Connect Drive, and select the drive itself. The app remembers it.",
                       systemImage: "externaldrive.badge.xmark")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -1051,7 +1081,7 @@ struct ManagedFilesView: View {
                     .buttonStyle(.borderedProminent)
             }
         case .connected(let info) where !info.isManaged:
-            Label("This drive is not managed yet. Use Manage Drive in settings (gear, top left) to copy or move files to it.",
+            Label("This drive is not managed yet. Use Manage Drive in Settings (gear, top left) to archive files to it.",
                   systemImage: "externaldrive")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -1084,7 +1114,7 @@ struct ManagedFilesView: View {
             switch store.photosAuthorization {
             case .notDetermined:
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("MyDataPond does not have Photos access yet. Allow access to show your photos and videos here.",
+                    Label("Allow Photos access to show and archive your photos and videos here. Nothing leaves this \(PondDevice.name) except copies you archive to your drive.",
                           systemImage: "photo.on.rectangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

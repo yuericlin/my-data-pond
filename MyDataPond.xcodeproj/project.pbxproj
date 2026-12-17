@@ -19,6 +19,7 @@
 		C0A35645E74456AEA7F02C63 /* Pickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75DEC160FAE564C8795FA17 /* Pickers.swift */; };
 		C8E43B9F2E0153CF83D18D6A /* ManagedSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05E5EAC12E205E97BE12F692 /* ManagedSettingsView.swift */; };
 		E281C6D76CEC573A847BA643 /* FolderBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */; };
+		D9180F7B98D15BE29F2C1635 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57260B4EA2975687A907AF6D /* OnboardingView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -35,6 +36,7 @@
 		E75DEC160FAE564C8795FA17 /* Pickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pickers.swift; sourceTree = "<group>"; };
 		F7FDCB0C58AF53589DE6C956 /* MovePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovePickerView.swift; sourceTree = "<group>"; };
 		FF2B5D0029A65AF58409D31A /* MyDataPondApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyDataPondApp.swift; sourceTree = "<group>"; };
+		57260B4EA2975687A907AF6D /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -57,6 +59,7 @@
 				28F59A07402A59A2980B5CEC /* FolderBrowserView.swift */,
 				F7FDCB0C58AF53589DE6C956 /* MovePickerView.swift */,
 				E75DEC160FAE564C8795FA17 /* Pickers.swift */,
+				57260B4EA2975687A907AF6D /* OnboardingView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -178,6 +181,7 @@
 				E281C6D76CEC573A847BA643 /* FolderBrowserView.swift in Sources */,
 				B8F04C5B0A235623BB585563 /* MovePickerView.swift in Sources */,
 				C0A35645E74456AEA7F02C63 /* Pickers.swift in Sources */,
+				D9180F7B98D15BE29F2C1635 /* OnboardingView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -190,12 +194,12 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = 3SQVL8QL77;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MyDataPond/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.6;
+				MARKETING_VERSION = 1.0.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lys.mydatapond;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -296,12 +300,12 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = 3SQVL8QL77;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MyDataPond/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.6;
+				MARKETING_VERSION = 1.0.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lys.mydatapond;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
