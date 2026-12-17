@@ -103,7 +103,11 @@ struct ManagedFilesView: View {
             store.entries, selectedIDs: pendingMoveIDs).count
     }
 
-    var body: some View {
+    // Body split into typed layers: one giant modifier chain
+    // timed out the type-checker in CI (line 159).
+    var body: some View { dialogContent }
+
+    private var coreContent: some View {
         VStack(spacing: 0) {
             capacityLine
             driveBanner
@@ -156,6 +160,10 @@ struct ManagedFilesView: View {
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
+    }
+
+    private var observedContent: some View {
+        coreContent
         .task { restoreMode(); store.refreshIfNeeded() }
         .onChange(of: sortField) { userChangedModeState() }
         .onChange(of: sortAscending) { userChangedModeState() }
@@ -175,6 +183,10 @@ struct ManagedFilesView: View {
         .onChange(of: columnFilter) { _, _ in
             limit = PondManagedIndex.pageSize
         }
+    }
+
+    private var sheetContent: some View {
+        observedContent
         .confirmationDialog(
             "Merge duplicates?",
             isPresented: Binding(
@@ -217,6 +229,10 @@ struct ManagedFilesView: View {
                     }
             }
         }
+    }
+
+    private var dialogContent: some View {
+        sheetContent
         // One alert modifier for every alert this view can show
         // (manage prompt, connect error, action summary, error):
         // stacked .alert modifiers on one view are unreliable.
