@@ -343,7 +343,7 @@ public struct PondScannedFile: Equatable, Sendable {
     }
 }
 
-public enum PondManagedSortField: String, CaseIterable, Sendable {
+public enum PondManagedSortField: String, CaseIterable, Codable, Sendable {
     case name
     case time
     case type
@@ -463,6 +463,7 @@ public struct PondManagedFilter: Equatable, Sendable {
             && !entry.locationPaths.contains(where: { path in
                 locations.contains {
                     path == $0 || path.hasPrefix("\($0)/")
+                        || path.hasPrefix("\($0) ")
                 }
             }) {
             return false
@@ -1258,5 +1259,89 @@ public enum PondManagedIndex {
         inListOrder(
             entries.filter { selectedIDs.contains($0.id) && $0.canBringBack },
             orderedIDs: orderedIDs)
+    }
+}
+
+/// Main-view modes: Archive / Find Duplicates / Retrieve.
+/// Each mode remembers its own filter + sort.
+public enum PondMode: String, CaseIterable, Codable, Sendable {
+    case archive
+    case duplicates
+    case retrieve
+
+    public var label: String {
+        switch self {
+        case .archive: return "Archive"
+        case .duplicates: return "Find Duplicates"
+        case .retrieve: return "Retrieve"
+        }
+    }
+
+    public var defaultState: PondModeState {
+        switch self {
+        case .archive:
+            return PondModeState(
+                sortField: .size, ascending: false,
+                locations: ["iPhone"])
+        case .duplicates:
+            return PondModeState(
+                sortField: .name, ascending: true, locations: [])
+        case .retrieve:
+            return PondModeState(
+                sortField: .time, ascending: false,
+                locations: ["Drive"])
+        }
+    }
+}
+
+/// Persisted per-mode filter + sort (Codable for UserDefaults).
+public struct PondModeState: Codable, Equatable, Sendable {
+    public var sortField: PondManagedSortField
+    public var ascending: Bool
+    public var nameSubstring: String = ""
+    public var types: Set<String> = []
+    public var createdFrom: Date?
+    public var createdTo: Date?
+    public var statuses: Set<PondManagedStatus> = []
+    public var locations: Set<String> = []
+    public var minSize: Int64?
+    public var maxSize: Int64?
+
+    public init(
+        sortField: PondManagedSortField, ascending: Bool,
+        locations: Set<String>
+    ) {
+        self.sortField = sortField
+        self.ascending = ascending
+        self.locations = locations
+    }
+
+    public init(
+        sortField: PondManagedSortField, ascending: Bool,
+        filter: PondManagedFilter
+    ) {
+        self.sortField = sortField
+        self.ascending = ascending
+        nameSubstring = filter.nameSubstring
+        types = filter.types
+        createdFrom = filter.createdFrom
+        createdTo = filter.createdTo
+        statuses = filter.statuses
+        locations = filter.locations
+        minSize = filter.minSize
+        maxSize = filter.maxSize
+    }
+
+    public var filter: PondManagedFilter {
+        var filter = PondManagedFilter()
+        filter.nameSubstring = nameSubstring
+        filter.types = types
+        filter.createdFrom = createdFrom
+        filter.createdTo = createdTo
+        filter.statuses = statuses
+        filter.locations = locations
+        filter.minSize = minSize
+        filter.maxSize = maxSize
+        return filter
     }
 }

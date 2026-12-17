@@ -825,3 +825,26 @@ final class ManagedIndexTests: XCTestCase {
         XCTAssertEqual(PondManagedIndex.managedRemoteBytes([]), 0)
     }
 }
+
+extension ManagedIndexTests {
+    func testModeDefaultsAndStateRoundTrip() throws {
+        XCTAssertEqual(PondMode.archive.defaultState.sortField, .size)
+        XCTAssertFalse(PondMode.archive.defaultState.ascending)
+        XCTAssertEqual(
+            PondMode.archive.defaultState.locations, ["iPhone"])
+        XCTAssertEqual(PondMode.duplicates.defaultState.sortField, .name)
+        XCTAssertTrue(PondMode.duplicates.defaultState.filter.isEmpty)
+        XCTAssertEqual(
+            PondMode.retrieve.defaultState.locations, ["Drive"])
+        var filter = PondManagedFilter()
+        filter.locations = ["Drive kingston/old-backups"]
+        filter.types = ["JPG"]
+        let state = PondModeState(
+            sortField: .size, ascending: false, filter: filter)
+        let data = try JSONEncoder().encode(state)
+        let decoded = try JSONDecoder().decode(
+            PondModeState.self, from: data)
+        XCTAssertEqual(decoded, state)
+        XCTAssertEqual(decoded.filter.locations, filter.locations)
+    }
+}

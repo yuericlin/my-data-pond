@@ -17,7 +17,8 @@ struct ManagedFilesView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var searchText = ""
-    @State private var sortField: PondManagedSortField = .time
+    @State private var mode: PondMode = .archive
+    @State private var sortField: PondManagedSortField = .size
     @State private var sortAscending = false
     @State private var limit = PondManagedIndex.pageSize
     @State private var selectedIDs: Set<String> = []
@@ -37,7 +38,11 @@ struct ManagedFilesView: View {
     @State private var pendingMerge: [[PondManagedEntry]]?
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
-    @State private var columnFilter = PondManagedFilter()
+    @State private var columnFilter: PondManagedFilter = {
+        var filter = PondManagedFilter()
+        filter.locations = ["iPhone"]
+        return filter
+    }()
     /// Drive connect flow, moved from the old Home view
     /// (REQ-UI-1): folder picker sheet + connect error alert.
     @State private var connectErrorMessage: String?
@@ -103,33 +108,7 @@ struct ManagedFilesView: View {
                 .padding(.horizontal)
                 .padding(.top, 4)
             sortBar
-            HStack(spacing: 8) {
-                searchField
-                Button {
-                    duplicatesMode.toggle()
-                    if duplicatesMode {
-                        Task { await store.findDuplicates() }
-                    }
-                } label: {
-                    ZStack {
-                        Image(systemName: "doc.on.doc")
-                        Image(systemName: "magnifyingglass")
-                            .font(.caption2)
-                            .offset(x: 6, y: 6)
-                    }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            duplicatesMode
-                                ? Color.accentColor
-                                : Color.secondary.opacity(0.2),
-                            in: Capsule())
-                        .foregroundStyle(
-                            duplicatesMode ? Color.white : Color.primary)
-                }
-                .accessibilityLabel("Find duplicates")
-            }
-            .padding(.trailing)
+            searchField
             .padding(.bottom, 8)
             countLine
             if !selectedIDs.isEmpty {
@@ -175,7 +154,10 @@ struct ManagedFilesView: View {
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .task { store.refreshIfNeeded() }
+        .task { restoreMode(); store.refreshIfNeeded() }
+        .onChange(of: sortField) { saveModeState() }
+        .onChange(of: sortAscending) { saveModeState() }
+        .onChange(of: columnFilter) { saveModeState() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 // No rescan on return; only drive presence.
@@ -318,9 +300,86 @@ struct ManagedFilesView: View {
     /// (tapping the active field flips direction); long-press opens
     /// that column's filter sheet. Changing sort or filter resets
     /// to the top 100. A funnel + count marks an active filter.
+
+    private var modeMenu: some View {
+        Menu {
+            ForEach(PondMode.allCases, id: \.self) { candidate in
+                Button {
+                    switchMode(to: candidate)
+                } label: {
+                    if candidate == mode {
+                        Label(candidate.label, systemImage: "checkmark")
+                    } else {
+                        Text(candidate.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(mode.label)
+                Image(systemName: "chevron.up.chevron.down")
+                    .imageScale(.small)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.accentColor, in: Capsule())
+            .foregroundStyle(Color.white)
+        }
+        .accessibilityLabel("Mode: \(mode.label)")
+    }
+
+    private func switchMode(to newMode: PondMode) {
+        saveModeState()
+        mode = newMode
+        UserDefaults.standard.set(newMode.rawValue, forKey: "pond.mode")
+        let state = loadModeState(newMode) ?? newMode.defaultState
+        sortField = state.sortField
+        sortAscending = state.ascending
+        columnFilter = state.filter
+        duplicatesMode = newMode == .duplicates
+        limit = PondManagedIndex.pageSize
+        if duplicatesMode {
+            Task { await store.findDuplicates() }
+        }
+    }
+
+    private func saveModeState() {
+        let state = PondModeState(
+            sortField: sortField, ascending: sortAscending,
+            filter: columnFilter)
+        if let data = try? JSONEncoder().encode(state) {
+            UserDefaults.standard.set(
+                data, forKey: "pond.modeState.\(mode.rawValue)")
+        }
+    }
+
+    private func loadModeState(_ mode: PondMode) -> PondModeState? {
+        guard let data = UserDefaults.standard.data(
+            forKey: "pond.modeState.\(mode.rawValue)")
+        else { return nil }
+        return try? JSONDecoder().decode(PondModeState.self, from: data)
+    }
+
+    /// Restore remembered mode/state once at launch.
+    private func restoreMode() {
+        let saved = UserDefaults.standard.string(forKey: "pond.mode")
+            .flatMap(PondMode.init(rawValue:)) ?? .archive
+        mode = saved
+        let state = loadModeState(saved) ?? saved.defaultState
+        sortField = state.sortField
+        sortAscending = state.ascending
+        columnFilter = state.filter
+        duplicatesMode = saved == .duplicates
+        if duplicatesMode {
+            Task { await store.findDuplicates() }
+        }
+    }
+
     private var sortBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                modeMenu
                 HStack(spacing: 0) {
                     ForEach(PondManagedSortField.allCases, id: \.self) { field in
                         sortButton(field)
