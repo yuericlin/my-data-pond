@@ -48,7 +48,7 @@ enum PhotosService {
 
     /// The original photo/video resource (not an edited rendering), plus
     /// the paired video for Live Photos.
-    private static func primaryResources(of asset: PHAsset) -> [PHAssetResource] {
+    private nonisolated static func primaryResources(of asset: PHAsset) -> [PHAssetResource] {
         let resources = PHAssetResource.assetResources(for: asset)
         let primaryType: PHAssetResourceType = asset.mediaType == .video ? .video : .photo
         var chosen = resources.filter { $0.type == primaryType }
@@ -192,7 +192,7 @@ enum PhotosService {
     /// on-device (needsDownload false) — archiving it still
     /// works, PhotoKit just downloads during export — so the
     /// scan always completes. Progress fires per asset.
-    static func probeNeedsDownload(
+    nonisolated static func probeNeedsDownload(
         localIdentifiers: [String],
         onProgress: @escaping @Sendable (Int, Int) -> Void
     ) async -> Set<String> {
@@ -222,7 +222,7 @@ enum PhotosService {
         return needs
     }
 
-    private static func probeOne(
+    nonisolated private static func probeOne(
         localIdentifier: String
     ) async -> Bool {
         let requestBox = RequestIDBox()

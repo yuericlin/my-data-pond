@@ -15,11 +15,11 @@ public enum PondTimeout {
         let once = OnceResume<T?>()
         return await withCheckedContinuation { continuation in
             once.install(continuation)
-            let work = Task {
+            let work = Task.detached {
                 let value = await operation()
                 once.resume(value)
             }
-            Task {
+            Task.detached {
                 try? await Task.sleep(
                     nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
                 if once.resume(nil) {
