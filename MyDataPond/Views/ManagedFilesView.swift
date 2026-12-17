@@ -38,11 +38,13 @@ struct ManagedFilesView: View {
     @State private var pendingMerge: [[PondManagedEntry]]?
     /// REQ-MI-9: long-press column filters, AND-combined with the
     /// keyword search.
-    @State private var columnFilter: PondManagedFilter = {
-        var filter = PondManagedFilter()
-        filter.locations = ["iPhone"]
-        return filter
-    }()
+    @State private var columnFilter = PondManagedFilter()
+    /// True once the user changes filter/sort in the current
+    /// mode; defaults apply only before that.
+    @State private var modeStateChosen = false
+    /// Suppresses saving while a default/remembered state is
+    /// being applied programmatically.
+    @State private var applyingModeState = false
     /// Drive connect flow, moved from the old Home view
     /// (REQ-UI-1): folder picker sheet + connect error alert.
     @State private var connectErrorMessage: String?
@@ -155,9 +157,12 @@ struct ManagedFilesView: View {
             }
         }
         .task { restoreMode(); store.refreshIfNeeded() }
-        .onChange(of: sortField) { saveModeState() }
-        .onChange(of: sortAscending) { saveModeState() }
-        .onChange(of: columnFilter) { saveModeState() }
+        .onChange(of: sortField) { userChangedModeState() }
+        .onChange(of: sortAscending) { userChangedModeState() }
+        .onChange(of: columnFilter) { userChangedModeState() }
+        .onChange(of: store.entries.count) { _, _ in
+            reapplyDefaultIfUnchosen()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 // No rescan on return; only drive presence.
@@ -329,18 +334,54 @@ struct ManagedFilesView: View {
         .accessibilityLabel("Mode: \(mode.label)")
     }
 
-    private func switchMode(to newMode: PondMode) {
-        saveModeState()
-        mode = newMode
-        UserDefaults.standard.set(newMode.rawValue, forKey: "pond.mode")
-        let state = loadModeState(newMode) ?? newMode.defaultState
+    /// Visible Location-tree root paths, for mode defaults.
+    private var locationRoots: [String] {
+        PondManagedIndex.locationTree(store.entries).map(\.path)
+    }
+
+    private func applyModeState(_ state: PondModeState) {
+        applyingModeState = true
         sortField = state.sortField
         sortAscending = state.ascending
         columnFilter = state.filter
+        // onChange fires after this returns; clear next runloop.
+        DispatchQueue.main.async { applyingModeState = false }
+    }
+
+    private func switchMode(to newMode: PondMode) {
+        if modeStateChosen { saveModeState() }
+        mode = newMode
+        UserDefaults.standard.set(newMode.rawValue, forKey: "pond.mode")
+        let roots = locationRoots
+        if let saved = loadModeState(newMode) {
+            modeStateChosen = true
+            applyModeState(saved.sanitized(roots: roots))
+        } else {
+            modeStateChosen = false
+            applyModeState(newMode.defaultState(roots: roots))
+        }
         duplicatesMode = newMode == .duplicates
         limit = PondManagedIndex.pageSize
         if duplicatesMode {
             Task { await store.findDuplicates() }
+        }
+    }
+
+    private func userChangedModeState() {
+        guard !applyingModeState else { return }
+        modeStateChosen = true
+        saveModeState()
+    }
+
+    /// Before the user chooses in this mode, defaults track
+    /// the visible roots (entries/drive may arrive after the
+    /// mode was applied). Once chosen, never re-applied.
+    private func reapplyDefaultIfUnchosen() {
+        guard !modeStateChosen,
+              loadModeState(mode) == nil else { return }
+        let state = mode.defaultState(roots: locationRoots)
+        if state.filter.locations != columnFilter.locations {
+            applyModeState(state)
         }
     }
 
@@ -366,10 +407,14 @@ struct ManagedFilesView: View {
         let saved = UserDefaults.standard.string(forKey: "pond.mode")
             .flatMap(PondMode.init(rawValue:)) ?? .archive
         mode = saved
-        let state = loadModeState(saved) ?? saved.defaultState
-        sortField = state.sortField
-        sortAscending = state.ascending
-        columnFilter = state.filter
+        let roots = locationRoots
+        if let state = loadModeState(saved) {
+            modeStateChosen = true
+            applyModeState(state.sanitized(roots: roots))
+        } else {
+            modeStateChosen = false
+            applyModeState(saved.defaultState(roots: roots))
+        }
         duplicatesMode = saved == .duplicates
         if duplicatesMode {
             Task { await store.findDuplicates() }

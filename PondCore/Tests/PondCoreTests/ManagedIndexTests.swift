@@ -828,14 +828,55 @@ final class ManagedIndexTests: XCTestCase {
 
 extension ManagedIndexTests {
     func testModeDefaultsAndStateRoundTrip() throws {
-        XCTAssertEqual(PondMode.archive.defaultState.sortField, .size)
-        XCTAssertFalse(PondMode.archive.defaultState.ascending)
+        let roots = [
+            "iPhone Photos", "iPhone MyDataPond",
+            "iPhone god-s-word-export", "Drive kingston",
+            "Drive MyDataPond",
+        ]
+        let archive = PondMode.archive.defaultState(roots: roots)
+        XCTAssertEqual(archive.sortField, .size)
+        XCTAssertFalse(archive.ascending)
+        // Pre-selections are visible root nodes, individually
+        // checked in the tree — no hidden bare "iPhone".
+        XCTAssertEqual(archive.locations, [
+            "iPhone Photos", "iPhone MyDataPond",
+            "iPhone god-s-word-export",
+        ])
         XCTAssertEqual(
-            PondMode.archive.defaultState.locations, ["iPhone"])
-        XCTAssertEqual(PondMode.duplicates.defaultState.sortField, .name)
-        XCTAssertTrue(PondMode.duplicates.defaultState.filter.isEmpty)
+            PondMode.duplicates.defaultState(roots: roots).sortField,
+            .name)
+        XCTAssertTrue(
+            PondMode.duplicates.defaultState(roots: roots)
+                .filter.isEmpty)
         XCTAssertEqual(
-            PondMode.retrieve.defaultState.locations, ["Drive"])
+            PondMode.retrieve.defaultState(roots: roots).locations,
+            ["Drive kingston", "Drive MyDataPond"])
+        // Legacy stored hidden prefixes expand to visible roots;
+        // user selections beside them are kept.
+        let legacy = PondModeState(
+            sortField: .size, ascending: false,
+            locations: ["iPhone", "iPhone MyDataPond"])
+        XCTAssertEqual(legacy.sanitized(roots: roots).locations, [
+            "iPhone Photos", "iPhone MyDataPond",
+            "iPhone god-s-word-export",
+        ])
+        // A user-cleared selection stays cleared.
+        let cleared = PondModeState(
+            sortField: .size, ascending: false, locations: [])
+        XCTAssertTrue(cleared.sanitized(roots: roots).locations.isEmpty)
+        // Bare side prefix no longer matches anything.
+        var bare = PondManagedFilter()
+        bare.locations = ["iPhone"]
+        let photo = entry(
+            size: 1, local: PondManagedLocation(
+                kind: .photos, sourceID: nil, rootName: "Photos",
+                relativePath: "IMG_1.JPG", present: true))
+        XCTAssertFalse(bare.matches(photo))
+        var visible = PondManagedFilter()
+        visible.locations = ["iPhone MyDataPond"]
+        XCTAssertFalse(visible.matches(photo))
+        visible.locations = ["iPhone Photos"]
+        XCTAssertTrue(visible.matches(photo))
         var filter = PondManagedFilter()
         filter.locations = ["Drive kingston/old-backups"]
         filter.types = ["JPG"]

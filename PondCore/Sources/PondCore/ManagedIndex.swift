@@ -531,7 +531,6 @@ public struct PondManagedFilter: Equatable, Sendable {
             && !entry.locationPaths.contains(where: { path in
                 locations.contains {
                     path == $0 || path.hasPrefix("\($0)/")
-                        || path.hasPrefix("\($0) ")
                 }
             }) {
             return false
@@ -1345,19 +1344,26 @@ public enum PondMode: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    public var defaultState: PondModeState {
+    /// Default state before the user chooses anything in this
+    /// mode. Location pre-selections are the actual visible
+    /// root nodes (e.g. "iPhone Photos", "Drive kingston"),
+    /// never a bare side prefix ("iPhone" / "Drive") that
+    /// would match invisibly in the Location tree.
+    public func defaultState(roots: [String]) -> PondModeState {
         switch self {
         case .archive:
             return PondModeState(
                 sortField: .size, ascending: false,
-                locations: ["iPhone"])
+                locations: Set(roots.filter {
+                    $0.hasPrefix("iPhone ") }))
         case .duplicates:
             return PondModeState(
                 sortField: .name, ascending: true, locations: [])
         case .retrieve:
             return PondModeState(
                 sortField: .time, ascending: false,
-                locations: ["Drive"])
+                locations: Set(roots.filter {
+                    $0.hasPrefix("Drive ") }))
         }
     }
 }
@@ -1398,6 +1404,26 @@ public struct PondModeState: Codable, Equatable, Sendable {
         locations = filter.locations
         minSize = filter.minSize
         maxSize = filter.maxSize
+    }
+
+    /// Expand legacy hidden bare-side selections ("iPhone" /
+    /// "Drive", stored by earlier builds) into the visible
+    /// root nodes they matched, so every pre-selected choice
+    /// shows checked in the Location tree. Other selections
+    /// are kept as the user chose them.
+    public func sanitized(roots: [String]) -> PondModeState {
+        var state = self
+        var locations: Set<String> = []
+        for location in self.locations {
+            if location == "iPhone" || location == "Drive" {
+                locations.formUnion(roots.filter {
+                    $0.hasPrefix("\(location) ") })
+            } else {
+                locations.insert(location)
+            }
+        }
+        state.locations = locations
+        return state
     }
 
     public var filter: PondManagedFilter {
