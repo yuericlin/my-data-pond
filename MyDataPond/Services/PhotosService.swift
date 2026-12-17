@@ -225,13 +225,6 @@ enum PhotosService {
     private static func probeOne(
         localIdentifier: String
     ) async -> Bool {
-        let fetched = PHAsset.fetchAssets(
-            withLocalIdentifiers: [localIdentifier], options: nil)
-        guard let asset = fetched.firstObject,
-              let resource = primaryResources(of: asset).first
-        else { return false }
-        let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = false
         let requestBox = RequestIDBox()
         let result = await PondTimeout.race(
             seconds: 3,
@@ -242,7 +235,14 @@ enum PhotosService {
                 }
             }
         ) {
-            await withCheckedContinuation { continuation in
+            let fetched = PHAsset.fetchAssets(
+                withLocalIdentifiers: [localIdentifier], options: nil)
+            guard let asset = fetched.firstObject,
+                  let resource = primaryResources(of: asset).first
+            else { return false }
+            let options = PHAssetResourceRequestOptions()
+            options.isNetworkAccessAllowed = false
+            return await withCheckedContinuation { continuation in
                 let once = ResumeOnce<Bool>()
                 once.install(continuation)
                 let requestID = PHAssetResourceManager.default()
