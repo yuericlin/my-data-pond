@@ -517,8 +517,12 @@ struct ManagedFilesView: View {
     /// visible (not only during selection).
     private var countLine: some View {
         let visible = store.entries.filter { $0.status != .missing }
+        // Detached drive: Archived counts back as the phone
+        // copy alone (Offline / iCloud); Archived rows hide.
+        let driveConnected = store.connectedInfo != nil
         let counts = Dictionary(
-            grouping: visible, by: \.status
+            grouping: visible,
+            by: { $0.effectiveStatus(driveConnected: driveConnected) }
         ).mapValues(\.count)
         return VStack(alignment: .leading, spacing: 4) {
             Text("\(visible.count) files · Showing \(page.visible.count) of \(page.total)")
@@ -1552,11 +1556,19 @@ private struct ManagedFilterSheet: View {
                     }
                 })
         case .location:
-            checklist(
-                title: "Locations",
-                options: PondManagedIndex.distinctLocations(entries),
-                isSelected: { filter.locations.contains($0) },
-                toggle: { toggle($0, in: \.locations) })
+            Section("Locations") {
+                let tree = PondManagedIndex.locationTree(entries)
+                if tree.isEmpty {
+                    Text("Nothing to filter by yet.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(tree) { node in
+                    LocationNodeRow(
+                        node: node,
+                        isSelected: { filter.locations.contains($0) },
+                        toggle: { toggle($0, in: \.locations) })
+                }
+            }
         }
     }
 
@@ -1588,6 +1600,68 @@ private struct ManagedFilterSheet: View {
                     }
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// One hierarchical Location node: chevron expands child
+    /// folders, circle selects the whole subtree prefix.
+    private struct LocationNodeRow: View {
+        let node: PondLocationNode
+        let isSelected: (String) -> Bool
+        let toggle: (String) -> Void
+        @State private var expanded = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    if node.children.isEmpty {
+                        Image(systemName: "chevron.right")
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    } else {
+                        Button {
+                            expanded.toggle()
+                        } label: {
+                            Image(systemName: expanded
+                                ? "chevron.down" : "chevron.right")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(expanded
+                            ? "Collapse \(node.name)"
+                            : "Expand \(node.name)")
+                    }
+                    Button {
+                        toggle(node.path)
+                    } label: {
+                        HStack {
+                            Image(systemName: isSelected(node.path)
+                                ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(isSelected(node.path)
+                                    ? Color.accentColor : Color.secondary)
+                            Text(node.name)
+                                .foregroundStyle(Color.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(node.count)")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if expanded {
+                    ForEach(node.children) { child in
+                        LocationNodeRow(
+                            node: child,
+                            isSelected: isSelected,
+                            toggle: toggle)
+                    }
+                    .padding(.leading, 24)
+                    .padding(.top, 8)
+                }
             }
         }
     }

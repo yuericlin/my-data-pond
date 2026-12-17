@@ -194,6 +194,19 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
     ///   only) — ending Remote. Remote/Missing cannot move.
     /// - Bring Back from Drive: Remote only (drive copy stays,
     ///   becomes Synced).
+    /// Status for the counts row. With no drive connected the
+    /// archived copy is unreachable, so Archived counts as the
+    /// phone copy alone (Offline / iCloud) and Archived goes
+    /// to zero until the drive returns.
+    public func effectiveStatus(driveConnected: Bool) -> PondManagedStatus {
+        guard !driveConnected else { return status }
+        switch status {
+        case .synced: return .local
+        case .syncedICloud: return .iCloud
+        default: return status
+        }
+    }
+
     public var canCopyToDrive: Bool { status == .local || status == .iCloud }
     public var canMoveToDrive: Bool { localPresent }
     public var canBringBack: Bool { status == .remote }
@@ -228,6 +241,40 @@ public struct PondManagedEntry: Codable, Equatable, Sendable, Identifiable {
         if let local { labels.append("iPhone \(local.rootName)") }
         if let remote { labels.append("Drive \(remote.rootName)") }
         return labels
+    }
+
+    /// Full copy paths for the hierarchical Location filter,
+    /// one per copy, e.g. "Drive kingston/old-backups/106APPLE/IMG.jpg"
+    /// / "iPhone Photos/IMG.jpg". Selecting a tree node (a path
+    /// prefix) matches every copy under it.
+    public var locationPaths: [String] {
+        var paths: [String] = []
+        if let local { paths.append("iPhone \(local.displayPath)") }
+        if let remote { paths.append("Drive \(remote.displayPath)") }
+        return paths
+    }
+
+    /// Folder prefixes of `locationPaths` (filename dropped),
+    /// root first, e.g. ["Drive kingston",
+    /// "Drive kingston/old-backups",
+    /// "Drive kingston/old-backups/106APPLE"]. A copy directly
+    /// in its root yields just the root prefix.
+    public var locationPrefixes: [String] {
+        var prefixes: [String] = []
+        for path in locationPaths {
+            let components = path.split(
+                separator: "/", omittingEmptySubsequences: true)
+            // Drop the filename; keep at least the root.
+            let folders = components.count > 1
+                ? Array(components.dropLast()) : components
+            var prefix = ""
+            for component in folders {
+                prefix = prefix.isEmpty
+                    ? String(component) : "\(prefix)/\(component)"
+                prefixes.append(prefix)
+            }
+        }
+        return prefixes
     }
 
     public func location(on side: PondManagedSide) -> PondManagedLocation? {
@@ -317,6 +364,30 @@ public enum PondManagedSortField: String, CaseIterable, Sendable {
 }
 
 
+/// One node of the hierarchical Location filter tree: a folder
+/// prefix (e.g. "Drive kingston/old-backups"), how many entries
+/// have a copy at or under it, and its child folders.
+public struct PondLocationNode: Equatable, Sendable, Identifiable {
+    /// Full path prefix; also the filter value when selected.
+    public var path: String
+    /// Last path component, shown in the tree row.
+    public var name: String
+    public var count: Int
+    public var children: [PondLocationNode]
+
+    public var id: String { path }
+
+    public init(
+        path: String, name: String, count: Int,
+        children: [PondLocationNode] = []
+    ) {
+        self.path = path
+        self.name = name
+        self.count = count
+        self.children = children
+    }
+}
+
 /// REQ-MI-9: long-press column filters on the sort bar. Every set
 /// field must match (AND), on top of the keyword search. An empty
 /// filter matches everything.
@@ -331,8 +402,9 @@ public struct PondManagedFilter: Equatable, Sendable {
     public var createdFrom: Date?
     public var createdTo: Date?
     public var statuses: Set<PondManagedStatus> = []
-    /// Selected `locationLabels`; an entry matches when either
-    /// copy's label is selected.
+    /// Selected location path prefixes (tree nodes); an entry
+    /// matches when either copy's full path is at or under a
+    /// selected prefix.
     public var locations: Set<String> = []
     /// Inclusive size bounds in bytes; nil is unbounded.
     public var minSize: Int64?
@@ -388,7 +460,11 @@ public struct PondManagedFilter: Equatable, Sendable {
             return false
         }
         if !locations.isEmpty
-            && Set(entry.locationLabels).isDisjoint(with: locations) {
+            && !entry.locationPaths.contains(where: { path in
+                locations.contains {
+                    path == $0 || path.hasPrefix("\($0)/")
+                }
+            }) {
             return false
         }
         if let minSize, entry.size < minSize { return false }
@@ -1023,6 +1099,44 @@ public enum PondManagedIndex {
         _ entries: [PondManagedEntry]
     ) -> [(label: String, count: Int)] {
         distinctCounts(entries.flatMap(\.locationLabels))
+    }
+
+    /// REQ-MI-9: hierarchical Location filter tree built from
+    /// full copy paths. Every folder prefix is a node; an entry
+    /// counts once per node even if both copies sit under it.
+    /// Roots and children sorted by name.
+    public static func locationTree(
+        _ entries: [PondManagedEntry]
+    ) -> [PondLocationNode] {
+        var counts: [String: Int] = [:]
+        for entry in entries {
+            for prefix in Set(entry.locationPrefixes) {
+                counts[prefix, default: 0] += 1
+            }
+        }
+        func node(_ path: String) -> PondLocationNode {
+            let name = path.split(separator: "/").last
+                .map(String.init) ?? path
+            let children = counts.keys
+                .filter {
+                    $0.hasPrefix("\(path)/")
+                        && !$0.dropFirst(path.count + 1)
+                            .contains("/")
+                }
+                .sorted {
+                    PondSort.compareNames($0, $1) == .orderedAscending
+                }
+                .map(node)
+            return PondLocationNode(
+                path: path, name: name,
+                count: counts[path] ?? 0, children: children)
+        }
+        return counts.keys
+            .filter { !$0.contains("/") }
+            .sorted {
+                PondSort.compareNames($0, $1) == .orderedAscending
+            }
+            .map(node)
     }
 
     private static func distinctCounts(

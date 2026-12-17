@@ -575,6 +575,87 @@ final class ManagedIndexTests: XCTestCase {
             ["Drive MyDataPond:2", "iPhone MyDataPond:2", "iPhone Photos:1"])
     }
 
+    // REQ-MI-9: hierarchical Location filter — tree nodes are
+    // folder prefixes of full copy paths; selecting any node
+    // matches copies under it. Detached drive: Archived counts
+    // as the phone copy alone.
+    func testREQ_MI_9_locationHierarchyAndDetachedCounts() {
+        let deep = entry(
+            id: "deep", name: "IMG_E6807.JPG",
+            remote: location(
+                kind: .pickedFolder, sourceID: "k", root: "kingston",
+                path: "old-backups/106APPLE/IMG_E6807.JPG"))
+        let shallow = entry(
+            id: "shallow", name: "IMG_1.JPG",
+            remote: location(
+                kind: .pickedFolder, sourceID: "k", root: "kingston",
+                path: "old-backups/IMG_1.JPG"))
+        let archived = entry(
+            id: "arch", name: "IMG_2.JPG",
+            local: location(
+                kind: .photos, sourceID: "a2", root: "Photos",
+                path: "IMG_2.JPG"),
+            remote: location(path: "2026-12-16/IMG_2.JPG"))
+        let all = [deep, shallow, archived]
+
+        XCTAssertEqual(
+            deep.locationPaths,
+            ["Drive kingston/old-backups/106APPLE/IMG_E6807.JPG"])
+        XCTAssertEqual(
+            deep.locationPrefixes,
+            ["Drive kingston", "Drive kingston/old-backups",
+             "Drive kingston/old-backups/106APPLE"])
+        XCTAssertEqual(archived.locationPrefixes,
+                       ["iPhone Photos", "Drive MyDataPond",
+                        "Drive MyDataPond/2026-12-16"])
+
+        let tree = PondManagedIndex.locationTree(all)
+        XCTAssertEqual(tree.map(\.path),
+                       ["Drive kingston", "Drive MyDataPond",
+                        "iPhone Photos"])
+        let kingston = tree.first { $0.path == "Drive kingston" }
+        XCTAssertEqual(kingston?.count, 2)
+        XCTAssertEqual(kingston?.children.map(\.name), ["old-backups"])
+        XCTAssertEqual(kingston?.children.first?.count, 2)
+        XCTAssertEqual(
+            kingston?.children.first?.children.map(\.name),
+            ["106APPLE"])
+        XCTAssertEqual(
+            kingston?.children.first?.children.first?.count, 1)
+        XCTAssertEqual(
+            tree.first { $0.path == "iPhone Photos" }?.children, [])
+
+        func ids(_ prefix: String) -> [String] {
+            var filter = PondManagedFilter()
+            filter.locations = [prefix]
+            return PondManagedIndex.apply(filter, to: all).map(\.id)
+        }
+        XCTAssertEqual(ids("Drive kingston"), ["deep", "shallow"])
+        XCTAssertEqual(ids("Drive kingston/old-backups"),
+                       ["deep", "shallow"])
+        XCTAssertEqual(ids("Drive kingston/old-backups/106APPLE"),
+                       ["deep"])
+        XCTAssertEqual(ids("Drive MyDataPond/2026-12-16"), ["arch"])
+        XCTAssertEqual(ids("iPhone Photos"), ["arch"])
+        // Prefix must end at a folder boundary.
+        XCTAssertEqual(ids("Drive king"), [])
+
+        // Detached: Archived -> Offline/iCloud, others unchanged.
+        XCTAssertEqual(archived.status, .synced)
+        XCTAssertEqual(
+            archived.effectiveStatus(driveConnected: true), .synced)
+        XCTAssertEqual(
+            archived.effectiveStatus(driveConnected: false), .local)
+        var downloading = archived
+        downloading.needsDownload = true
+        XCTAssertEqual(downloading.status, .syncedICloud)
+        XCTAssertEqual(
+            downloading.effectiveStatus(driveConnected: false),
+            .iCloud)
+        XCTAssertEqual(
+            deep.effectiveStatus(driveConnected: false), .remote)
+    }
+
     // REQ-MI-10: Photos is a built-in local source; the Settings
     // toggle can turn it off. Off drops Photos locations only
     // (Photos-only entries disappear, Synced becomes Remote);
